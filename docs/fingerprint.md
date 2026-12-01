@@ -1,7 +1,27 @@
 # Fingerprint reader
 
-Status: not working on Linux, and parked. This page records what the working
-Android stack does, so the port can start from facts instead of guesses.
+Status: not working on Linux yet. This page records what the working Android
+stack does, so the port can start from facts instead of guesses.
+
+## Linux progress (2026-12)
+
+Approach: Samsung's own stack unchanged (stock `fingerprint.default.so`,
+`libbauthserver`, `libbauthtzcommon`) in a bionic chroot built from the
+tablet's partitions; only `libQSEEComAPI.so` is replaced. Code in
+`fingerprint/`, kernel side in `linux-patches/wip/fingerprint-wip.patch`.
+
+- Kernel `samsung-gw9558-tz`: `/dev/goodix_fp` with Samsung's ioctls (power
+  gpio117, reset gpio127, SE7 clock, QUP wrapper 0 core clocks, QUP
+  interconnects, CX) and `/sys/class/fingerprint/fingerprint/*`. Works.
+- The TA is `securefp` (Goodix optical engine; calibration in `sec_efs`
+  `biometrics/meta`, OTP data in RPMB). QTEE (mainline QCOMTEE, AppLoader
+  UID 122) loads it, but takes only ~4 KB per call inline; the HAL's commands
+  are 2 MB requests with 2 MB responses and the TA checks their size.
+- The legacy QSEECOM path Android uses (physical buffers, no size limit) is
+  added to `qcom_scm` (app start/shutdown, services image, listeners, region
+  notify, log buffer) with `/dev/gts7xl-qsee`. cmnlib/cmnlib64 and several
+  apps load; `fingerpr` reaches the RPMB listener; `securefp` and `esecomm`
+  are refused with -47. The cause is not yet found: see NOTES.md.
 
 ## Hardware
 
