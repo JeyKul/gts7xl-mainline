@@ -10,6 +10,9 @@ Short dated findings, newest first. Status lives in README.md.
 - Results: target 1.5 A held at 1.09 A input (charger current limit below the request); target 2.5 A: 2.06 A in, 4.1 A into the battery at 4.2 V (~17 W, was ~9 W on 9 V), die 45 C, limited by the then 9.78 V ceiling (about 1.2 V drop to the chip). Ceiling now 10.5 V like stock: not yet run, the charger dropped its APDO at the next renegotiation (multi-port charger?).
 - Next: kernel PCA9468 driver + the loop in the kernel or charge-control, CV handover, automatic start on PPS chargers. gts7xl-gnss crash-loops every 5 s on the AOSP vendor (loop mounts in dmesg).
 
+- 10.5 V ceiling, target 3 A, 61 % (VBAT 4.14-4.29 V): ~4.9 A into the battery (~21 W), die 48 C, batt 28.7 C, charger in current limit at its 3 A. The PCA9468 IIN ADC under-reads at this level (1.25 A shown, ~2.5 A real from battery power); in the 2.5 A run it matched. The controller must cross-check with the fuel gauge before this runs unattended.
+- 45 W (stock max_charging_charge_power 0xafc8, dc_step_chg_val_iout 8 A at the battery) needs a PPS source of ~4.5 A: a 5 A e-marked cable and a charger whose APDO goes that high. This charger/cable offer 3 A on every PDO, so ~25 W is the ceiling here; MAX77705_PPS_MAX_MA (3 A) would need raising for more.
+- Device image for the companion app (user's idea, agreed with its owner): Samsung Settings' DeviceImageManager (com.samsung.android.settings.deviceinfo.aboutphone.deviceimage) receives it from another app; MCFDeviceSync is the lead.
 ## 2026-12-02 early: fingerprint, legacy load vs QTEE (continued)
 
 - Stock libQSEEComAPI recorded in the chroot (`fingerprint/qsee-record.c`: fake /dev/qseecom + fake ION): version query (ioctl 10), loaded query (15), image from ION heap 19 (qseecom_ta_mem), LOAD_APP (7) with mdt_len 7464 / img_len 17994526 = .mdt + .b00-.b07 back to back (same as ours), sb 4198400 from heap 27 + SET_MEM_PARAM (8). No fallback when the load fails.
