@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Direct charging prototype for the Galaxy Tab S7+: PCA9468 2:1 switched-cap
+charger fed by a USB PD PPS source through max77705-usbc's debugfs "pps".
+
+Follows Samsung's pca9468 driver (preset, then raise the PPS voltage with the
+PPS current as the limit until the PCA9468 input current reaches the target),
+stops before constant voltage. Experimental: run by hand, watch the output.
+
+  gts7xl-dc [--iin 1.5] [--minutes 10]
+
+Any fault, temperature or limit puts the PCA9468 in standby and turns PPS off;
+the MAX77705 then charges again on its own.
+"""
+import argparse, ctypes, fcntl, glob, os, re, signal, sys, time
+
+BUS, ADDR = '/dev/i2c-0', 0x57
+PPS = '/sys/kernel/debug/0-0025/pps'
+PDOS = '/sys/kernel/debug/0-0025/pdos'
+FG = '/sys/class/power_supply/max170xx_battery'
+
+VFLOAT = 4340000          # uV, the battery's VOLTAGE_MAX
+VBAT_STOP = 4300000       # stop before CV: the MAX77705 finishes
+VBAT_MIN = 3500000        # Samsung's PCA9468_DC_VBAT_MIN
+TA_MIN, TA_MAX = 8000000, 10500000     # stock DT pca9468,ta-max-vol
+# Heat throttles the input current target (like stock's thermal steps); only
+# an emergency ceiling stops direct charging.
+BATT_T_THROTTLE, BATT_T_STOP = 38.0, 50.0
+DIE_T_THROTTLE, DIE_T_STOP = 85.0, 110.0
+IIN_FLOOR = 1000000
+
+
+class Pca9468:
+    def __init__(self):
+        self.fd = os.open(BUS, os.O_RDWR)
+        fcntl.ioctl(self.fd, 0x0703, ADDR)        # I2C_SLAVE (no driver owns 0x57)
+        if self.rd(0x00) != 0x18:
+            raise SystemExit('PCA9468 not found')
+
+    # SMBus byte transfers through I2C_SMBUS: the register pointer needs a
+    # repeated start, a plain write then read always returns register 0
+    class _Data(ctypes.Union):
+        _fields_ = [('byte', ctypes.c_uint8), ('block', ctypes.c_uint8 * 34)]
+
+    class _Args(ctypes.Structure):
+        _fields_ = [('read_write', ctypes.c_uint8), ('command', ctypes.c_uint8),
+                    ('size', ctypes.c_uint32), ('data', ctypes.c_void_p)]
+
+    def _smbus(self, rw, reg, val=0):
+        d = self._Data()
+        d.byte = val
+        a = self._Args(rw, reg, 2, ctypes.cast(ctypes.pointer(d), ctypes.c_void_p))   # BYTE_DATA
+        fcntl.ioctl(self.fd, 0x0720, a)
+        return d.byte
+
+    def rd(self, reg, n=1):
+        if n == 1:
+            return self._smbus(1, reg)
+        return bytes(self._smbus(1, reg + i) for i in range(n))
+
+    def wr(self, reg, val):
+        self._smbus(0, reg, val & 0xff)
+
+    def upd(self, reg, mask, val):
+        self.wr(reg, (self.rd(reg) & ~mask) | (val & mask))
+
+    def init(self, iin_ua):
+        self.upd(0x28, 0x03, 0x01)                # OV_DELTA 30 %
+        self.upd(0x22, 0x0f, 0x03)                # FSW_CFG 3 (stock DT)
+        self.upd(0x25, 0xc0, 0xc0)                # die temperature regulation 120 C
+        self.upd(0x22, 0x80, 0x00)                # 5 mOhm sense
+        self.upd(0x22, 0x70, 0x10 | 0x40 | 0x20)  # rev. current detect, EN active low, standby
+        self.upd(0x21, 0x80, 0x00)                # no LIMIT_INCREMENT
+        self.wr(0x24, 0xee)                       # ADC: NTC, die, IIN, VBAT, VIN, VOUT
+        self.wr(0x30, 0x5b); self.wr(0x3f, 0x10); self.wr(0x30, 0x00)
+        g = self.rd(0x31) >> 4
+        self.gain = g if g < 8 else g - 16
+        self.upd(0x21, 0x3f, min(iin_ua // 100000 + 1, 0x32))   # IIN_CFG, stock adds one step
+        self.upd(0x20, 0x7f, 6000000 // 100000)                   # ICHG 6 A
+        self.wr(0x27, (VFLOAT // 1000 - 3725) // 5)               # V_FLOAT
+
+    def enable(self, on):
+        if on:
+            self.wr(0x30, 0x5b); self.upd(0x3d, 0x08, 0x00)
+            self.wr(0x41, 0x00); self.wr(0x43, 0x01); self.wr(0x4b, 0x00)
+        else:
+            self.upd(0x25, 0x04, 0x00)
+        self.upd(0x22, 0x20, 0x00 if on else 0x20)
+        if on:
+            time.sleep(0.15)
+            self.upd(0x3d, 0x08, 0x08); self.wr(0x30, 0x00)
+            self.upd(0x25, 0x0c, 0x0c)            # NTC protection, temp regulation
+
+    def adc(self):
+        d = self.rd(0x08, 9)
+        iin_raw = ((d[1] & 0x03) << 8) | d[0]
+        iin = iin_raw * 4890 + (iin_raw * 4890 - 900) * self.gain // 100
+        vin = (((d[3] & 0x3f) << 4) | (d[2] >> 4)) * 16000
+        vbat = (((d[6] & 0x03) << 8) | d[5]) * 5000
+        die = (935 - (((d[7] & 0x0f) << 6) | (d[6] >> 2))) * 435 / 1000
+        return dict(iin=max(iin, 0), vin=vin, vbat=vbat, die=die)
+
+    def faults(self):
+        a, b = self.rd(0x04), self.rd(0x05)
+        bad = []
+        for bit, name in ((0x10, 'CFLY_SHORT'), (0x08, 'VOUT_UV'), (0x04, 'VBAT_OV'),
+                          (0x02, 'VIN_OV'), (0x01, 'VIN_UV')):
+            if a & bit:
+                bad.append(name)
+        for bit, name in ((0x80, 'BATT_MISS'), (0x40, 'OCP_FAST'), (0x20, 'OCP_AVG'),
+                          (0x02, 'CHG_TIMER'), (0x01, 'WATCHDOG')):
+            if b & bit:
+                bad.append(name)
+        return bad, a, b
+
+
+def pps_apdo():
+    for line in open(PDOS):
+        m = re.match(r'(\d+) pps (\d+)-(\d+) mV (\d+) mA', line)
+        if m:
+            return tuple(int(x) for x in m.groups())
+    return None
+
+
+def pps(pos, uv, ua):
+    with open(PPS, 'w') as f:
+        f.write(f'{pos} {uv // 1000} {ua // 1000}')
+
+
+def pps_off():
+    try:
+        with open(PPS, 'w') as f:
+            f.write('off')
+    except OSError:
+        pass
+
+
+def batt_temp():
+    for z in glob.glob('/sys/class/thermal/thermal_zone*'):
+        if open(z + '/type').read().strip() == 'batt-thermal':
+            return int(open(z + '/temp').read()) / 1000
+    return None
+
+
+def fg_ua():
+    return int(open(FG + '/current_now').read())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--iin', type=float, default=1.5, help='PCA9468 input current, A')
+    ap.add_argument('--minutes', type=float, default=10)
+    a = ap.parse_args()
+    iin = int(min(a.iin, 3.0) * 1e6)
+
+    chip = Pca9468()
+    apdo = pps_apdo()
+    if not apdo:
+        raise SystemExit('no PPS APDO offered')
+    pos, vmin, vmax, imax = apdo
+    iin = min(iin, imax * 1000)
+    ta_max = min(TA_MAX, vmax * 1000)
+
+    def stop(why):
+        chip.enable(False)
+        pps_off()
+        print(f'stopped: {why}', flush=True)
+        sys.exit(0 if why in ('done', 'time') else 1)
+
+    signal.signal(signal.SIGINT, lambda *_: stop('interrupted'))
+    signal.signal(signal.SIGTERM, lambda *_: stop('terminated'))
+
+    chip.init(iin)
+    m = chip.adc()
+    if not VBAT_MIN <= m['vbat'] < VBAT_STOP:
+        raise SystemExit(f"VBAT {m['vbat']} uV outside direct charging range")
+    ta_v = max(TA_MIN, 2 * m['vbat'] + 600000) // 20000 * 20000
+    ta_i = iin // 50000 * 50000
+    print(f"APDO {pos} {vmin}-{vmax} mV {imax} mA; start {ta_v} uV {ta_i} uA, vbat {m['vbat']}", flush=True)
+    pps(pos, ta_v, ta_i)
+    time.sleep(1)
+    chip.enable(True)
+
+    end = time.time() + a.minutes * 60
+    target, last_up = iin, 0
+    while True:
+        time.sleep(1)
+        now = time.time()
+        m = chip.adc()
+        bad, sa, sb = chip.faults()
+        bt = batt_temp()
+        ib = fg_ua()
+        print(f"ta {ta_v/1e6:.2f}V/{ta_i/1e6:.2f}A vin {m['vin']/1e6:.2f} iin {m['iin']/1e6:.2f}A "
+              f"vbat {m['vbat']/1e6:.3f} ibat {ib/1e6:.2f}A die {m['die']:.0f}C batt {bt}C "
+              f"sts {sa:02x} {sb:02x}", flush=True)
+        if bad:
+            stop('fault ' + ','.join(bad))
+        if not sb & 0x10:
+            stop('PCA9468 not active')
+        if m['die'] > DIE_T_STOP or (bt is not None and bt > BATT_T_STOP):
+            stop('temperature emergency')
+        hot = m['die'] > DIE_T_THROTTLE or (bt is not None and bt > BATT_T_THROTTLE)
+        cool = m['die'] < DIE_T_THROTTLE - 5 and (bt is None or bt < BATT_T_THROTTLE - 2)
+        if hot and target > IIN_FLOOR:
+            target = max(IIN_FLOOR, target - 250000)
+            print(f'  hot: input target {target/1e6:.2f} A', flush=True)
+        elif cool and target < iin and now - last_up > 30:
+            target = min(iin, target + 250000)
+            last_up = now
+            print(f'  cooler: input target {target/1e6:.2f} A', flush=True)
+        if m['vbat'] >= VBAT_STOP:
+            stop('done')
+        if time.time() > end:
+            stop('time')
+        # raise the PPS voltage while the input current is below target
+        # the PPS current limit follows the target; the voltage finds it
+        want_i = target // 50000 * 50000
+        if want_i != ta_i:
+            ta_i = want_i
+            pps(pos, ta_v, ta_i)
+        elif m['iin'] < target - 150000 and ta_v + 40000 <= ta_max:
+            ta_v += 80000 if m['iin'] < target - 500000 else 40000
+            pps(pos, ta_v, ta_i)
+        elif m['iin'] > target + 150000:
+            ta_v -= 40000
+            pps(pos, ta_v, ta_i)
+
+
+if __name__ == '__main__':
+    main()
