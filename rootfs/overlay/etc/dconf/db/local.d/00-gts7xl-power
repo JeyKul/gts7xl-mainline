@@ -7,7 +7,5 @@ power-saver-profile-on-low-battery=false
 idle-delay=uint32 0
 [org/gnome/desktop/interface]
 scaling-factor=uint32 2
-[org/gnome/desktop/peripherals/touchpad]
-send-events='disabled'
 [org/gnome/shell]
 enabled-extensions=['dim@gts7xl']

@@ -110,8 +110,12 @@ def vendor():
     try:
         # Stock vendor is EROFS, other ROMs may use ext4
         with Ro(dev,None,'ro') as m:
+            # Stock names them cs35l40-*; this port's AOSP vendor already uses the Linux names
+            src=m+'/firmware/cs35l40-spk-dsp1-spk-prot'
+            if not os.path.exists(src+'.wmfw'):
+                src=m+'/firmware/cirrus/cs35l41-dsp1-spk-prot'
             for e in ('.wmfw','.bin'):
-                copy(need(m+'/firmware/cs35l40-spk-dsp1-spk-prot'+e),DEST+'/cirrus/cs35l41-dsp1-spk-prot'+e)
+                copy(need(src+e),DEST+'/cirrus/cs35l41-dsp1-spk-prot'+e)
     finally:
         run('losetup','--detach',dev)
 
