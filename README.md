@@ -35,7 +35,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | Touchscreen | ✅ | Multitouch |
 | S Pen digitizer | ✅ | Position, pressure, hover, tilt (±63, about degrees; Linux sign convention) and side button confirmed; range fitted with `gts7xl-pen-calibrate` (3x3 targets, writes a udev hwdb entry); a few px of non-linear error at the bottom edge |
 | S Pen Bluetooth remote | 🟡 | S Pen Pro button and air gestures work through `gts7xl-spen`, `Pen Actions` app to change them; built-in S Pen untested |
-| Fingerprint reader (under display) | ❌ | Goodix GW9558 on SPI owned by TrustZone (gpio20-23; touching them resets the SoC). Only Samsung's trusted app can reach it, see [docs/fingerprint.md](docs/fingerprint.md) |
+| Fingerprint reader (under display) | ❌ | Goodix GW9558, SPI owned by TrustZone. Stock HAL runs in a bionic chroot, kernel power/reset/clock driver works, the TA loads over QTEE; the legacy QSEECOM load it needs for its 2 MB commands is refused (-47). See [docs/fingerprint.md](docs/fingerprint.md) and NOTES.md |
 | Pogo keyboard | ✅ | Recovers by itself after trackpad use; tablet mode switch on detach, see [docs/keyboard-cover.md](docs/keyboard-cover.md) |
 | Pogo trackpad | ✅ | Works without stalls as of 2026-11-07 (first seen after the PMIC interrupt pin fix, 0051; cause not confirmed) |
 
@@ -77,7 +77,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 |---|---|---|
 | Battery, fuel gauge: MAX77705 | ✅ | |
 | Charging: MAX77705 | ✅ | 900mA without USB-PD |
-| Fast charging | 🟡 | 9V USB-PD at 1.65 A, negotiated by the kernel driver; `gts7xl-charge-control` keeps the thermal limits. Higher power not done |
+| Fast charging | 🟡 | 9V USB-PD at 1.65 A by default, negotiated by the kernel driver; `gts7xl-charge-control` keeps the thermal limits. Direct charging (PCA9468 2:1 fed by USB PD PPS, 0094 + `gts7xl-dc`, by hand): 4.1 A into the battery (~17 W) on a 100 W charger, die 45 C; thermal throttling, not yet automatic |
 
 ### Sensors
 

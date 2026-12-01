@@ -2,6 +2,52 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-02: direct charging (PCA9468 + PPS)
+
+- Stock DT: `pca9468@57` on i2c-0 (same bus as the MAX77705), iin 2.55 A, ta-max-vol 10.5 V, ichg 6 A, 2:1 mode, fsw 3; `sec-direct-charger` with max77705 as main charger. Device ID 0x18 answers. Enable is the STANDBY_EN bit (the gpio173 in DT is parsed but unused by Samsung's driver).
+- PPS in max77705_usbc (patch 0094): debugfs `pdos` and `pps`. Stock order: SET_PPS (0x3c) on at 5 V first, then APDO request (0x3a: pos, mV/20, mA/50); result 1 without it means "invalid APDO position". The 100 W charger offers APDO 6: 3.3-21 V 3 A.
+- `rootfs/overlay/usr/local/sbin/gts7xl-dc` (userspace prototype, by hand): Samsung's preset (max(8.0 V, 2*VBAT+0.6 V), PPS current = input target) then raises the PPS voltage until the PCA9468 input current reaches the target; temperature throttles the target (batt 38 C, die 85 C), hard stop only on faults or 50/110 C; stops at VBAT 4.30 V for the MAX77705 to finish. Register access needs SMBus transfers (repeated start).
+- Results: target 1.5 A held at 1.09 A input (charger current limit below the request); target 2.5 A: 2.06 A in, 4.1 A into the battery at 4.2 V (~17 W, was ~9 W on 9 V), die 45 C, limited by the then 9.78 V ceiling (about 1.2 V drop to the chip). Ceiling now 10.5 V like stock: not yet run, the charger dropped its APDO at the next renegotiation (multi-port charger?).
+- Next: kernel PCA9468 driver + the loop in the kernel or charge-control, CV handover, automatic start on PPS chargers. gts7xl-gnss crash-loops every 5 s on the AOSP vendor (loop mounts in dmesg).
+
+## 2026-12-02 early: fingerprint, legacy load vs QTEE (continued)
+
+- Stock libQSEEComAPI recorded in the chroot (`fingerprint/qsee-record.c`: fake /dev/qseecom + fake ION): version query (ioctl 10), loaded query (15), image from ION heap 19 (qseecom_ta_mem), LOAD_APP (7) with mdt_len 7464 / img_len 17994526 = .mdt + .b00-.b07 back to back (same as ours), sb 4198400 from heap 27 + SET_MEM_PARAM (8). No fallback when the load fails.
+- qseecomd listener table: fs 0xa, time 0xb, gpcancel 0x1100, rpmb 0x2000, ssd 0x3000, secureui 0x4000, gpfs 0x7000, qisl 0x9000, spl 0xb000, ops 0xc000. Register = QSEE_OS svc 2 cmd 6 (fallback 1), args (id, BUF_RW sb, len); all ten register.
+- Legacy APP_START: needs cmnlib64 first for 64-bit apps. With listeners registered, fingerpr (8.4 MB) reaches INCOMPLETE asking listener 0x2000 (RPMB). securefp (18 MB, VA span 0x112b000) always fails: SMC a0=-2, a1=-47; also with sensor power + SE7 clock, without QCOMTEE, with 13 MB of other apps loaded (space is not it). App region notify answers -8 (bootloader already did it).
+- QTEE route: securefp loads; inline buffer cap is about 4 KB per direction (-95 above). Trimmed control commands pass, Prepare (cmd 1) answers 51 (size check), then the TA is defunct (-90). So it needs the full 2 MB buffers.
+- securefp metadata `p=8:cc7528cf3f4089,82:6`, fingerpr `p=8:cc7528cf3e4089,82:6`: one extra privilege bit, likely what -47 is about. Strings: Goodix optics engine, OTP/calibration in RPMB, `sec_tzspi_open`.
+Open: what TZ state makes the extra privilege grantable on Android (SPSS? another TA such as skeymast/tz_iccc loaded first?), or QTEE memory objects as the 2 MB request/response.
+
+- (later) -47 on legacy APP_START is not about: listeners (all 10 registered), sensor power/SE7 clock, QUP wrapper 0 core clocks + qup ICC + CX (now held by samsung-gw9558-tz, wrapper 0 is disabled in the base dtsi so mainline never votes them), GPI mask (same 0x7ff as stock), load order (skeymast/authhat first), app region (notify answers -8: already set), physical address (0xe03.. and 0xb53..). esecomm (eSE, also secure SPI) fails the same way; sec_fr also gets -47 once cmnlib/cmnlib64 were loaded twice in one boot, so -47 is a generic load-stage failure. QSEE log buffer (APP_MGR cmd 6) registers but stays empty.
+- Next idea: capture a stock boot (One UI / NERV on the downstream kernel) with /proc/tzdbg/qsee_log and qseecom debug to see securefp's load and any SMC we do not issue.
+
+## 2026-12-01 night: fingerprint with Samsung's stock stack (in progress)
+
+Goal: the stock T970 HAL (`fingerprint.default.so` -> `libbauthserver` -> `libbauthtzcommon`) unchanged, on Linux.
+Done and working:
+- Kernel `samsung-gw9558-tz` (drivers/misc): `/dev/goodix_fp` with Samsung's ioctls (power gpio117, reset gpio127, SE7 clock), `/sys/class/fingerprint/fingerprint/*`. DT node in the board dts. Tested power/reset/clock.
+- QCOMTEE on SM8250 works: AppLoader UID 122 (QSEEComCompat) loads `securefp` (18 MB) and `sec_fr` from apnhlos with loadFromRegion (memory object must stay alive). Needs S9U's `qcomtee-use-tzmem-pool` + `qcomtee-bridge-large-objects` and CMA 256 MB (DT `linux,cma`, was 32 MB).
+- Bionic chroot (`~/fp/root` on the tablet): linker/bionic from the NERV GSI runtime APEX, VNDK 30 from system_ext, stock vendor/lib64 from backup/super/vfs, `libc++` from system (drop VNDK's). apnhlos at `/vendor/firmware_mnt`, sec_efs (calibration `biometrics/meta`) ro at `/efs`.
+- `repo/fingerprint`: `qseecom-shim.c` (bionic libQSEEComAPI.so, the 5 calls libbauthtzcommon imports), `fpqsee.c` (daemon, libqcomtee), `fp-hal.c` (drives the HAL from stdin). The stock HAL opens, loads securefp and sends commands 0x10, 0x0c, 0x01...
+Blocker:
+- The TA's commands are 2 MB request + 2 MB response (sb 4194624). QTEE answers -95 MAXDATA for inline buffers above a few KB, so the compat object path cannot carry them.
+- Legacy SCM path (what Android used, physical addresses, no size limit): added `qcom_scm_qseecom_app_load()`/`_shutdown()` (QSEE_OS/APP_MGR cmd 1/2/7) and `/dev/gts7xl-qsee` (lookup, load, send, shutdown). cmnlib + cmnlib64 then sec_fr (5 MB), skeymast, authhat load and get app ids; 64-bit apps need cmnlib64 first. fingerpr (8.4 MB) and securefp (18 MB) fail with SMC -EINVAL at the same address where 5 MB loads work. QTEE-loaded apps are invisible to legacy lookup.
+Next: why TZ refuses >5 MB legacy images (Android loads them from the qseecom_ta_mem ION heap, one SHM bridge over the whole region; try that exact setup), or QTEE memory objects for the 2 MB buffers.
+Test build lives in src/linux-clean (not committed): qcomtee patches, MAX_INBOUND 16M, TZMEM min 64K, qcom_scm app load, gts7xl-qsee, gw9558 driver, CMA, debug WARN in i2c-qcom-geni.
+
+## 2026-12-01: fresh Arch install, kernel to 0093, GNOME fixes
+
+- Tablet had the CI kernel of 2026-11-08 (no CI kernel since). Built HEAD (0001-0093) locally like build.yml (`LOCALVERSION=` or the release gets a `+`), flashed with boot backup `/boot/gts7xl/boot-nov8.img`, old modules in `/usr/lib/modules/7.3.0-gts7xl.nov8`.
+- Copying new modules over the old tree left 35 stale `.ko` for code now built in (`mdt_loader.ko`): modprobe Exec format error, no ADSP/SLPI/CDSP. Replace the tree, never merge.
+- `vendor` is now the AOSP 17 build: firstboot only knew stock `firmware/cs35l40-*`, amps ran without protection firmware. Firstboot falls back to `firmware/cirrus/cs35l41-*` (fixed). GNSS still needs stock `bin/hw/gpsd`, missing on AOSP vendor: ship it via the AOSP proprietary dir or take it from `backup/` super.img.
+- GNOME 51.1 brightness: `brightnessManager.js` keys monitors by EDID vendor/product/serial; the DSI panel has none, null breaks the GVariant, brightness never saved. Overlay with `?? ''` through `G_RESOURCE_OVERLAYS` (user drop-in, 51.1 only). Send upstream.
+- GNOME auto-brightness drives the panel to 2047/2047 at 4-6 lux: turned off; light sensor scale/calibration to check.
+- UPower reports a keyboard backlight with max 0 (none exists): gsd-power asserts.
+- Suspend: old kernel showed `geni_i2c ... -13` floods on i2c-5 (touch) and i2c-9 (pogo) and pogo `header read failed: -6` after cover close; new kernel clean on rtcwake, cover close still to test. Debug WARN_ONCE in geni_i2c_xfer in the test build (src/linux-clean, not committed).
+
+List: GNOME cover sleep, keyboard/touchpad after sleep, brightness, mics, magnetometer, DP over USB-C, fast charging (25 W PPS), Galaxy Companion profile + KDE frontend, fingerprint (stock TA and libs), GNSS on AOSP vendor.
+
 ## 2026-11-04
 - SLPI sensor bisect (configs and registry entries removed, 60-70 s per run): crash at t+10 s with every set except bridge_driver_0 + pah_8011 + veml3328 all removed (no crash, twice). Any two of those still crash. With all three gone: no crash but `--list` shows 0 sensors. Backup of the original registry and configs on the tablet: /var/lib/gts7xl-sensord-backup; restored afterwards.
 - SLPI crash: not unused regulators (regulator_ignore_unused, crash unchanged). Coredump text: `sns_thread_manager.c:437: SEE Sensor exceeded processing time limit`, the thread watchdog; no sensor named in readable strings. Non-verbose --serve: crash unchanged. --list at t+4 s: SSC up (node 9 port 13), only `registry` listed, crash before t+8 s. Dump: research/sensord/slpi.core (local, 21 MB).
