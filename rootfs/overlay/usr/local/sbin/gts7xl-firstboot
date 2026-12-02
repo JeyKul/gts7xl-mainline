@@ -122,6 +122,18 @@ def vendor():
 def num(path):
     return int(open(path,'rb').read().split(b'\0')[0])
 
+def product_code():
+    # Samsung's full product code (model, colour, region), as One UI reads it
+    # for ril.product_code: Galaxy Companion picks the device picture's colour from it
+    with Ro(PL+'sec_efs','ext4','ro,noload') as m:
+        code=open(need(m+'/imei/prodcode.dat'),'rb').read().split(b'\0')[0].decode('ascii').strip()
+    if not re.fullmatch(r'SM-[A-Z0-9]{4,20}',code):
+        raise RuntimeError('implausible product code '+repr(code))
+    os.makedirs('/var/lib/gts7xl',exist_ok=True)
+    with open('/var/lib/gts7xl/product-code','w') as f:
+        f.write(code+'\n')
+    os.chmod('/var/lib/gts7xl/product-code',0o644)
+
 def calibration():
     with Ro(PL+'sec_efs','ext4','ro,noload') as m:
         c=m+'/cirrus/'
@@ -154,7 +166,7 @@ def wifimac():
 def main():
     failed=[]
     for name,fn,needed in (('audio DSP and GPU, apnhlos',apnhlos,True),('amp firmware, vendor',vendor,True),('video codec and compute DSP, apnhlos',video,False),
-                           ('speaker calibration, sec_efs',calibration,False),('Bluetooth address, efs',btaddr,False),
+                           ('speaker calibration, sec_efs',calibration,False),('product code, sec_efs',product_code,False),('Bluetooth address, efs',btaddr,False),
                            ('Wi-Fi address, efs',wifimac,False)):
         try:
             fn(); print('ok:',name,flush=True)
