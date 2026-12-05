@@ -1,0 +1,747 @@
+From 8f9ce74c245b199b94fe538074d2b15a6813636f Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 18:39:48 +0100
+Subject: [PATCH 97/97] power: supply: pca9468: direct charger driven by
+ MAX77705 PPS
+
+Samsung's loop: preset max(8.0 V, 2*VBAT+0.6 V), raise the PPS voltage
+until the input current reaches the target, thermal throttling, stop at
+VBAT 4.30 V. IIN cross-checked with the fuel gauge. sysfs enable/state.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    |  20 +-
+ drivers/power/supply/Kconfig                  |   8 +
+ drivers/power/supply/Makefile                 |   1 +
+ drivers/power/supply/pca9468_charger.c        | 650 ++++++++++++++++++
+ 4 files changed, 677 insertions(+), 2 deletions(-)
+ create mode 100644 drivers/power/supply/pca9468_charger.c
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index 15fe60371..e67e712f4 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -953,7 +953,7 @@ max77705_otg_vbus: usb-otg-vbus {
+ 	 * VBUS. Until it loads, dwc3 stays a peripheral, so the USB gadget
+ 	 * still works without it. USB 2.0 only; no QMP PHY yet.
+ 	 */
+-	typec@25 {
++	max77705_usbc: typec@25 {
+ 		compatible = "maxim,max77705-usbc";
+ 		reg = <0x25>;
+ 		interrupt-parent = <&max77705>;
+@@ -1006,7 +1006,23 @@ max77705_typec_sbu: endpoint {
+ 		};
+ 	};
+ 
+-	fuel-gauge@36 {
++	/*
++	 * Direct charger: 2:1 charge pump fed by a PPS source. Values from
++	 * Samsung's DT (pca9468,input-current-limit, ta-max-vol,
++	 * charging-current, switching-frequency). Polled, so no IRQ (gpio134).
++	 */
++	charger@57 {
++		compatible = "nxp,pca9468";
++		reg = <0x57>;
++		samsung,usbc = <&max77705_usbc>;
++		samsung,fuel-gauge = <&max77705_fg>;
++		nxp,input-current-limit-microamp = <2550000>;
++		nxp,ta-max-microvolt = <10500000>;
++		nxp,charge-current-microamp = <6000000>;
++		nxp,switching-frequency = <3>;
++	};
++
++	max77705_fg: fuel-gauge@36 {
+ 		compatible = "maxim,max77705-battery";
+ 		reg = <0x36>;
+ 		/*
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index 38b77f037..dd6853d2c 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -830,6 +830,14 @@ config CHARGER_BQ25890
+ 	help
+ 	  Say Y to enable support for the TI BQ25890 battery charger.
+ 
++config CHARGER_PCA9468
++	tristate "NXP PCA9468 direct charger (MAX77705 PPS)"
++	depends on I2C && TYPEC_MAX77705
++	help
++	  Driver for the NXP PCA9468 2:1 switched-capacitor direct charger,
++	  fed by a USB PD PPS source negotiated by the MAX77705 CCIC, as on
++	  the Samsung Galaxy Tab S7+.
++
+ config CHARGER_BQ25980
+ 	tristate "TI BQ25980 battery charger driver"
+ 	depends on I2C
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index f3c0d1006..0d48bf6e5 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -105,6 +105,7 @@ obj-$(CONFIG_CHARGER_BQ2515X)	+= bq2515x_charger.o
+ obj-$(CONFIG_CHARGER_BQ257XX)	+= bq257xx_charger.o
+ obj-$(CONFIG_CHARGER_BQ25890)	+= bq25890_charger.o
+ obj-$(CONFIG_CHARGER_BQ25980)	+= bq25980_charger.o
++obj-$(CONFIG_CHARGER_PCA9468)	+= pca9468_charger.o
+ obj-$(CONFIG_CHARGER_BQ25630)	+= bq25630_charger.o
+ obj-$(CONFIG_CHARGER_BQ256XX)	+= bq256xx_charger.o
+ obj-$(CONFIG_CHARGER_RK817)	+= rk817_charger.o
+diff --git a/drivers/power/supply/pca9468_charger.c b/drivers/power/supply/pca9468_charger.c
+new file mode 100644
+index 000000000..35d2bc2b8
+--- /dev/null
++++ b/drivers/power/supply/pca9468_charger.c
+@@ -0,0 +1,650 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * NXP PCA9468 2:1 switched-capacitor direct charger, fed by a USB PD PPS
++ * source through the MAX77705 CCIC (Galaxy Tab S7+).
++ *
++ * The control loop follows Samsung's pca9468 driver: preset the PPS source to
++ * max(8.0 V, 2 * VBAT + 0.6 V) with its current limit at the input target,
++ * enable the charge pump, then move the PPS voltage until the PCA9468 input
++ * current reaches the target. Heat lowers the target. Direct charging stops
++ * at VBAT_STOP and the MAX77705 finishes in constant voltage on a fixed PDO.
++ *
++ * The chip keeps its own limits while active: input current (IIN_CFG),
++ * battery float voltage, charge current, VIN/VBAT overvoltage and die
++ * temperature regulation. Any fault, detach or limit puts it in standby and
++ * turns PPS off.
++ */
++
++#include <linux/delay.h>
++#include <linux/i2c.h>
++#include <linux/jiffies.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/pm_wakeup.h>
++#include <linux/power_supply.h>
++#include <linux/usb/max77705_usbc.h>
++#include <linux/workqueue.h>
++
++#define PCA9468_REG_DEVICE_INFO		0x00
++#define PCA9468_DEVICE_ID		0x18
++#define PCA9468_REG_STS_A		0x04
++#define PCA9468_REG_STS_B		0x05
++#define PCA9468_REG_ADC_IIN_LOW		0x08	/* 9 registers of ADC results */
++#define PCA9468_REG_ICHG_CTRL		0x20
++#define PCA9468_REG_IIN_CTRL		0x21
++#define PCA9468_REG_START_CTRL		0x22
++#define PCA9468_REG_ADC_CFG		0x24
++#define PCA9468_REG_TEMP_CTRL		0x25
++#define PCA9468_REG_V_FLOAT		0x27
++#define PCA9468_REG_SAFETY_CTRL		0x28
++#define PCA9468_REG_TEST_MODE		0x30
++#define PCA9468_REG_IIN_GAIN		0x31
++
++#define PCA9468_STS_A_FAULTS		0x1f	/* CFLY_SHORT VOUT_UV VBAT_OV VIN_OV VIN_UV */
++#define PCA9468_STS_B_ACTIVE		0x10
++#define PCA9468_STS_B_FAULTS		0xe3	/* BATT_MISS OCP_FAST OCP_AVG CHG_TIMER WATCHDOG */
++
++#define PCA9468_START_STANDBY		BIT(5)
++
++/* Loop limits; the DT can lower the input current and TA voltage */
++#define DC_VBAT_MIN_UV		3500000		/* Samsung PCA9468_DC_VBAT_MIN */
++#define DC_VBAT_START_UV	4200000		/* start only below this */
++#define DC_VBAT_STOP_UV		4300000		/* hand over to the MAX77705 */
++#define DC_VFLOAT_UV		4340000		/* battery VOLTAGE_MAX */
++#define DC_TA_MIN_UV		8000000
++#define DC_IIN_FLOOR_UA		1000000
++#define DC_MIN_APDO_UA		2000000		/* stock dchg_min_current */
++#define DC_BATT_T_MIN		150		/* 0.1 C, stock dchg_temp_low_threshold */
++#define DC_BATT_T_THROTTLE	380
++#define DC_BATT_T_MAX		420		/* stock dchg_temp_high_threshold */
++#define DC_DIE_T_THROTTLE	85
++#define DC_DIE_T_MAX		110
++#define DC_EFFICIENCY_PCT	95
++#define DC_MAX_FAULTS		3
++#define DC_RETRY_MS		60000
++#define DC_PERIOD_MS		1000
++#define DC_PRESET_MS		1000
++
++enum pca9468_state {
++	DC_IDLE,
++	DC_PRESET,	/* PPS asked for, charge pump still in standby */
++	DC_RUN,
++};
++
++struct pca9468 {
++	struct device *dev;
++	struct i2c_client *client;
++	struct max77705_usbc *usbc;
++	struct power_supply *fg;
++	struct power_supply *psy;
++	struct notifier_block nb;
++	struct delayed_work work;
++	struct mutex lock;
++
++	/* DT */
++	u32 iin_max_ua;
++	u32 ta_max_uv;
++	u32 ichg_ua;
++	u32 fsw;
++
++	bool enabled;
++	enum pca9468_state state;
++	struct max77705_pps_apdo apdo;
++	int gain;
++	unsigned int ta_uv, ta_ua;	/* current PPS request */
++	unsigned int target_ua;		/* input current target */
++	unsigned long last_up;		/* jiffies of the last thermal raise */
++	unsigned int faults;
++	unsigned long retry_after;
++	bool done;			/* reached VBAT_STOP since attach */
++	const char *stop_reason;
++
++	/* last measurement, for the power supply */
++	int iin_ua, vin_uv, vbat_uv, die_c;
++};
++
++static int pca9468_rd(struct pca9468 *pc, u8 reg)
++{
++	/* SMBus byte data: the register pointer needs a repeated start */
++	return i2c_smbus_read_byte_data(pc->client, reg);
++}
++
++static int pca9468_wr(struct pca9468 *pc, u8 reg, u8 val)
++{
++	return i2c_smbus_write_byte_data(pc->client, reg, val);
++}
++
++static int pca9468_upd(struct pca9468 *pc, u8 reg, u8 mask, u8 val)
++{
++	int old = pca9468_rd(pc, reg);
++
++	if (old < 0)
++		return old;
++	return pca9468_wr(pc, reg, (old & ~mask) | (val & mask));
++}
++
++static int pca9468_init_chip(struct pca9468 *pc, unsigned int iin_ua)
++{
++	int ret = 0, g;
++
++	ret |= pca9468_upd(pc, PCA9468_REG_SAFETY_CTRL, 0x03, 0x01);	/* OV_DELTA 30 % */
++	ret |= pca9468_upd(pc, PCA9468_REG_START_CTRL, 0x0f, pc->fsw);
++	ret |= pca9468_upd(pc, PCA9468_REG_TEMP_CTRL, 0xc0, 0xc0);	/* die regulation 120 C */
++	ret |= pca9468_upd(pc, PCA9468_REG_START_CTRL, 0x80, 0x00);	/* 5 mOhm sense */
++	/* reverse current detect, EN active low, standby */
++	ret |= pca9468_upd(pc, PCA9468_REG_START_CTRL, 0x70, 0x70);
++	ret |= pca9468_upd(pc, PCA9468_REG_IIN_CTRL, 0x80, 0x00);	/* no LIMIT_INCREMENT */
++	ret |= pca9468_wr(pc, PCA9468_REG_ADC_CFG, 0xee);	/* NTC die IIN VBAT VIN VOUT */
++	/* IIN ADC gain trim, from the test registers (as Samsung's driver) */
++	ret |= pca9468_wr(pc, PCA9468_REG_TEST_MODE, 0x5b);
++	ret |= pca9468_wr(pc, 0x3f, 0x10);
++	ret |= pca9468_wr(pc, PCA9468_REG_TEST_MODE, 0x00);
++	g = pca9468_rd(pc, PCA9468_REG_IIN_GAIN);
++	if (g < 0)
++		return g;
++	g >>= 4;
++	pc->gain = g < 8 ? g : g - 16;
++	/* IIN_CFG in 100 mA steps; stock adds one step */
++	ret |= pca9468_upd(pc, PCA9468_REG_IIN_CTRL, 0x3f,
++			   min(iin_ua / 100000 + 1, 0x32U));
++	ret |= pca9468_upd(pc, PCA9468_REG_ICHG_CTRL, 0x7f, pc->ichg_ua / 100000);
++	ret |= pca9468_wr(pc, PCA9468_REG_V_FLOAT, (DC_VFLOAT_UV / 1000 - 3725) / 5);
++	return ret ? -EIO : 0;
++}
++
++static int pca9468_enable(struct pca9468 *pc, bool on)
++{
++	int ret = 0;
++
++	if (on) {
++		ret |= pca9468_wr(pc, PCA9468_REG_TEST_MODE, 0x5b);
++		ret |= pca9468_upd(pc, 0x3d, 0x08, 0x00);
++		ret |= pca9468_wr(pc, 0x41, 0x00);
++		ret |= pca9468_wr(pc, 0x43, 0x01);
++		ret |= pca9468_wr(pc, 0x4b, 0x00);
++	} else {
++		ret |= pca9468_upd(pc, PCA9468_REG_TEMP_CTRL, 0x04, 0x00);
++	}
++	ret |= pca9468_upd(pc, PCA9468_REG_START_CTRL, PCA9468_START_STANDBY,
++			   on ? 0 : PCA9468_START_STANDBY);
++	if (on) {
++		msleep(150);
++		ret |= pca9468_upd(pc, 0x3d, 0x08, 0x08);
++		ret |= pca9468_wr(pc, PCA9468_REG_TEST_MODE, 0x00);
++		/* NTC protection, temperature regulation */
++		ret |= pca9468_upd(pc, PCA9468_REG_TEMP_CTRL, 0x0c, 0x0c);
++	}
++	return ret ? -EIO : 0;
++}
++
++static int pca9468_adc(struct pca9468 *pc)
++{
++	u8 d[9];
++	int ret, raw;
++
++	ret = i2c_smbus_read_i2c_block_data(pc->client, PCA9468_REG_ADC_IIN_LOW, 9, d);
++	if (ret != 9)
++		return ret < 0 ? ret : -EIO;
++	raw = ((d[1] & 0x03) << 8) | d[0];
++	pc->iin_ua = max(raw * 4890 + (raw * 4890 - 900) * pc->gain / 100, 0);
++	pc->vin_uv = (((d[3] & 0x3f) << 4) | (d[2] >> 4)) * 16000;
++	pc->vbat_uv = (((d[6] & 0x03) << 8) | d[5]) * 5000;
++	pc->die_c = (935 - (((d[7] & 0x0f) << 6) | (d[6] >> 2))) * 435 / 1000;
++	return 0;
++}
++
++static int pca9468_fg_int(struct pca9468 *pc, enum power_supply_property psp, int *val)
++{
++	union power_supply_propval v;
++	int ret;
++
++	if (!pc->fg)
++		return -ENODEV;
++	ret = power_supply_get_property(pc->fg, psp, &v);
++	if (!ret)
++		*val = v.intval;
++	return ret;
++}
++
++static int pca9468_pps(struct pca9468 *pc, unsigned int uv, unsigned int ua)
++{
++	int ret = max77705_usbc_pps_set(pc->usbc, pc->apdo.pos, uv / 1000, ua / 1000);
++
++	if (!ret) {
++		pc->ta_uv = uv;
++		pc->ta_ua = ua;
++	}
++	return ret;
++}
++
++static void pca9468_stop(struct pca9468 *pc, const char *why, bool fault)
++{
++	if (pc->state == DC_IDLE)
++		return;
++	pca9468_enable(pc, false);
++	max77705_usbc_pps_stop(pc->usbc);
++	pc->state = DC_IDLE;
++	pc->stop_reason = why;
++	if (fault) {
++		pc->faults++;
++		pc->retry_after = jiffies + msecs_to_jiffies(DC_RETRY_MS);
++	}
++	pm_relax(pc->dev);
++	dev_info(pc->dev, "direct charging stopped: %s\n", why);
++	power_supply_changed(pc->psy);
++}
++
++/* Conditions to start, checked while idle on a PPS-capable source */
++static bool pca9468_may_start(struct pca9468 *pc)
++{
++	int vbat, temp;
++
++	if (!pc->enabled || pc->faults >= DC_MAX_FAULTS ||
++	    time_before(jiffies, pc->retry_after))
++		return false;
++	if (max77705_usbc_pps_apdo(pc->usbc, &pc->apdo) ||
++	    pc->apdo.max_ma * 1000 < DC_MIN_APDO_UA ||
++	    pc->apdo.min_mv * 1000 > DC_TA_MIN_UV ||
++	    pc->apdo.max_mv * 1000 < DC_TA_MIN_UV + 500000)
++		return false;
++	if (pca9468_fg_int(pc, POWER_SUPPLY_PROP_VOLTAGE_NOW, &vbat) ||
++	    pca9468_fg_int(pc, POWER_SUPPLY_PROP_TEMP, &temp))
++		return false;
++	/* after reaching VBAT_STOP, start again only well below it */
++	if (vbat < DC_VBAT_MIN_UV || vbat >= (pc->done ? 4100000 : DC_VBAT_START_UV))
++		return false;
++	return temp >= DC_BATT_T_MIN && temp < DC_BATT_T_THROTTLE;
++}
++
++static void pca9468_start(struct pca9468 *pc)
++{
++	unsigned int iin = min(pc->iin_max_ua, pc->apdo.max_ma * 1000);
++	int ret;
++
++	ret = pca9468_init_chip(pc, iin);
++	if (!ret)
++		ret = pca9468_adc(pc);
++	if (ret) {
++		dev_err(pc->dev, "init failed: %d\n", ret);
++		pc->faults++;
++		pc->retry_after = jiffies + msecs_to_jiffies(DC_RETRY_MS);
++		return;
++	}
++	if (pc->vbat_uv < DC_VBAT_MIN_UV || pc->vbat_uv >= DC_VBAT_START_UV)
++		return;
++
++	pc->target_ua = iin;
++	pc->ta_uv = 0;
++	ret = pca9468_pps(pc, max(DC_TA_MIN_UV, 2 * pc->vbat_uv + 600000) / 20000 * 20000,
++			  iin / 50000 * 50000);
++	if (ret) {
++		dev_warn(pc->dev, "PPS request failed: %d\n", ret);
++		max77705_usbc_pps_stop(pc->usbc);
++		pc->faults++;
++		pc->retry_after = jiffies + msecs_to_jiffies(DC_RETRY_MS);
++		return;
++	}
++	pm_stay_awake(pc->dev);
++	pc->state = DC_PRESET;
++	pc->stop_reason = NULL;
++	dev_info(pc->dev, "PPS APDO %u (%u-%u mV %u mA): start %u uV %u uA, vbat %d uV\n",
++		 pc->apdo.pos, pc->apdo.min_mv, pc->apdo.max_mv, pc->apdo.max_ma,
++		 pc->ta_uv, pc->ta_ua, pc->vbat_uv);
++}
++
++static void pca9468_run(struct pca9468 *pc)
++{
++	unsigned int ta_max = min(pc->ta_max_uv, pc->apdo.max_mv * 1000);
++	unsigned int iin_max = min(pc->iin_max_ua, pc->apdo.max_ma * 1000);
++	int sts_a, sts_b, ibat = 0, temp = 0, iin, want, ret;
++	bool hot, cool;
++
++	if (!max77705_usbc_pps_active(pc->usbc))
++		return pca9468_stop(pc, "PPS contract lost", false);
++	if (pca9468_adc(pc))
++		return pca9468_stop(pc, "ADC read failed", true);
++	sts_a = pca9468_rd(pc, PCA9468_REG_STS_A);
++	sts_b = pca9468_rd(pc, PCA9468_REG_STS_B);
++	if (sts_a < 0 || sts_b < 0)
++		return pca9468_stop(pc, "status read failed", true);
++	if ((sts_a & PCA9468_STS_A_FAULTS) || (sts_b & PCA9468_STS_B_FAULTS)) {
++		dev_warn(pc->dev, "fault: STS_A %02x STS_B %02x\n", sts_a, sts_b);
++		return pca9468_stop(pc, "chip fault", true);
++	}
++	if (!(sts_b & PCA9468_STS_B_ACTIVE))
++		return pca9468_stop(pc, "charge pump not active", true);
++	if (pca9468_fg_int(pc, POWER_SUPPLY_PROP_CURRENT_NOW, &ibat) ||
++	    pca9468_fg_int(pc, POWER_SUPPLY_PROP_TEMP, &temp))
++		return pca9468_stop(pc, "fuel gauge unavailable", true);
++	if (temp >= DC_BATT_T_MAX || pc->die_c >= DC_DIE_T_MAX)
++		return pca9468_stop(pc, "temperature", true);
++	if (pc->vbat_uv >= DC_VBAT_STOP_UV) {
++		pc->done = true;
++		return pca9468_stop(pc, "done, constant voltage on the main charger", false);
++	}
++
++	/*
++	 * The IIN ADC under-reads at high current (1.25 A shown with ~2.5 A
++	 * real). Cross-check with the power the fuel gauge sees going into
++	 * the battery and regulate on the larger of the two.
++	 */
++	iin = pc->iin_ua;
++	if (ibat > 0 && pc->vin_uv > 0)
++		iin = max_t(s64, iin, div64_s64((s64)ibat * pc->vbat_uv * 100,
++						(s64)pc->vin_uv * DC_EFFICIENCY_PCT));
++
++	hot = pc->die_c > DC_DIE_T_THROTTLE || temp > DC_BATT_T_THROTTLE;
++	cool = pc->die_c < DC_DIE_T_THROTTLE - 5 && temp < DC_BATT_T_THROTTLE - 20;
++	if (hot && pc->target_ua > DC_IIN_FLOOR_UA) {
++		pc->target_ua = max(DC_IIN_FLOOR_UA, pc->target_ua - 250000);
++		dev_info(pc->dev, "hot (batt %d.%d C, die %d C): target %u uA\n",
++			 temp / 10, temp % 10, pc->die_c, pc->target_ua);
++	} else if (cool && pc->target_ua < iin_max &&
++		   time_after(jiffies, pc->last_up + 30 * HZ)) {
++		pc->target_ua = min(iin_max, pc->target_ua + 250000);
++		pc->last_up = jiffies;
++	}
++
++	/* The PPS current limit follows the target; the voltage finds it */
++	want = pc->target_ua / 50000 * 50000;
++	ret = 0;
++	if (want != pc->ta_ua)
++		ret = pca9468_pps(pc, pc->ta_uv, want);
++	else if (iin < pc->target_ua - 150000 && pc->ta_uv + 40000 <= ta_max)
++		ret = pca9468_pps(pc, pc->ta_uv + (iin < pc->target_ua - 500000 ? 80000 : 40000),
++				  pc->ta_ua);
++	else if (iin > pc->target_ua + 150000 && pc->ta_uv - 40000 >= DC_TA_MIN_UV)
++		ret = pca9468_pps(pc, pc->ta_uv - 40000, pc->ta_ua);
++	if (ret)
++		return pca9468_stop(pc, "PPS request failed", true);
++
++	dev_dbg(pc->dev, "ta %u/%u vin %d iin %d (adc %d) vbat %d ibat %d die %d batt %d\n",
++		pc->ta_uv, pc->ta_ua, pc->vin_uv, iin, pc->iin_ua, pc->vbat_uv, ibat,
++		pc->die_c, temp);
++}
++
++static void pca9468_work(struct work_struct *work)
++{
++	struct pca9468 *pc = container_of(to_delayed_work(work), struct pca9468, work);
++	struct max77705_pps_apdo apdo;
++	unsigned long next = 0;
++
++	mutex_lock(&pc->lock);
++	if (max77705_usbc_pps_apdo(pc->usbc, &apdo)) {
++		/* detached or no PPS source: forget the history of this attach */
++		pca9468_stop(pc, "source gone", false);
++		pc->faults = 0;
++		pc->done = false;
++		pc->retry_after = jiffies;
++		goto out;
++	}
++
++	switch (pc->state) {
++	case DC_IDLE:
++		if (pca9468_may_start(pc))
++			pca9468_start(pc);
++		next = pc->state == DC_PRESET ? DC_PRESET_MS : 10000;
++		break;
++	case DC_PRESET:
++		if (pca9468_enable(pc, true)) {
++			pca9468_stop(pc, "enable failed", true);
++		} else {
++			pc->state = DC_RUN;
++			pc->last_up = jiffies;
++			power_supply_changed(pc->psy);
++		}
++		next = DC_PERIOD_MS;
++		break;
++	case DC_RUN:
++		pca9468_run(pc);
++		next = pc->state == DC_RUN ? DC_PERIOD_MS : 10000;
++		break;
++	}
++out:
++	mutex_unlock(&pc->lock);
++	if (next)
++		mod_delayed_work(system_freezable_wq, &pc->work, msecs_to_jiffies(next));
++}
++
++static int pca9468_psy_notify(struct notifier_block *nb, unsigned long event, void *data)
++{
++	struct pca9468 *pc = container_of(nb, struct pca9468, nb);
++	struct power_supply *psy = data;
++
++	/* contract changes and detach come from max77705-usbc */
++	if (psy != pc->psy && !strcmp(psy->desc->name, "max77705-usbc"))
++		mod_delayed_work(system_freezable_wq, &pc->work, msecs_to_jiffies(200));
++	return NOTIFY_OK;
++}
++
++static const enum power_supply_property pca9468_props[] = {
++	POWER_SUPPLY_PROP_ONLINE,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_CHARGE_TYPE,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
++	POWER_SUPPLY_PROP_TEMP,
++};
++
++static int pca9468_get_property(struct power_supply *psy, enum power_supply_property psp,
++				union power_supply_propval *val)
++{
++	struct pca9468 *pc = power_supply_get_drvdata(psy);
++	bool run;
++
++	mutex_lock(&pc->lock);
++	run = pc->state == DC_RUN;
++	switch (psp) {
++	case POWER_SUPPLY_PROP_ONLINE:
++		val->intval = run;
++		break;
++	case POWER_SUPPLY_PROP_STATUS:
++		val->intval = run ? POWER_SUPPLY_STATUS_CHARGING :
++				    POWER_SUPPLY_STATUS_NOT_CHARGING;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_TYPE:
++		val->intval = run ? POWER_SUPPLY_CHARGE_TYPE_FAST :
++				    POWER_SUPPLY_CHARGE_TYPE_NONE;
++		break;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		val->intval = run ? pc->vin_uv : 0;
++		break;
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++		val->intval = run ? pc->iin_ua : 0;
++		break;
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		val->intval = run ? pc->target_ua : 0;
++		break;
++	case POWER_SUPPLY_PROP_TEMP:
++		val->intval = pc->die_c * 10;
++		break;
++	default:
++		mutex_unlock(&pc->lock);
++		return -EINVAL;
++	}
++	mutex_unlock(&pc->lock);
++	return 0;
++}
++
++static const struct power_supply_desc pca9468_psy_desc = {
++	.name = "pca9468-charger",
++	.type = POWER_SUPPLY_TYPE_USB,
++	.properties = pca9468_props,
++	.num_properties = ARRAY_SIZE(pca9468_props),
++	.get_property = pca9468_get_property,
++};
++
++static ssize_t enable_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct pca9468 *pc = power_supply_get_drvdata(to_power_supply(dev));
++
++	return sysfs_emit(buf, "%d\n", pc->enabled);
++}
++
++static ssize_t enable_store(struct device *dev, struct device_attribute *attr,
++			    const char *buf, size_t count)
++{
++	struct pca9468 *pc = power_supply_get_drvdata(to_power_supply(dev));
++	bool on;
++	int ret = kstrtobool(buf, &on);
++
++	if (ret)
++		return ret;
++	mutex_lock(&pc->lock);
++	pc->enabled = on;
++	if (on) {
++		pc->faults = 0;
++		pc->retry_after = jiffies;
++	} else {
++		pca9468_stop(pc, "disabled", false);
++	}
++	mutex_unlock(&pc->lock);
++	mod_delayed_work(system_freezable_wq, &pc->work, 0);
++	return count;
++}
++static DEVICE_ATTR_RW(enable);
++
++static ssize_t state_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct pca9468 *pc = power_supply_get_drvdata(to_power_supply(dev));
++	static const char * const names[] = { "idle", "preset", "running" };
++	ssize_t n;
++
++	mutex_lock(&pc->lock);
++	n = sysfs_emit(buf, "%s ta %u uV %u uA target %u uA faults %u%s%s\n",
++		       names[pc->state], pc->ta_uv, pc->ta_ua, pc->target_ua, pc->faults,
++		       pc->stop_reason ? " last stop: " : "",
++		       pc->stop_reason ?: "");
++	mutex_unlock(&pc->lock);
++	return n;
++}
++static DEVICE_ATTR_RO(state);
++
++static struct attribute *pca9468_attrs[] = {
++	&dev_attr_enable.attr,
++	&dev_attr_state.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(pca9468);
++
++static void pca9468_shutdown_dc(void *data)
++{
++	struct pca9468 *pc = data;
++
++	power_supply_unreg_notifier(&pc->nb);
++	cancel_delayed_work_sync(&pc->work);
++	mutex_lock(&pc->lock);
++	pca9468_stop(pc, "driver removed", false);
++	mutex_unlock(&pc->lock);
++}
++
++static int pca9468_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct power_supply_config psy_cfg = { };
++	struct device_node *np;
++	struct pca9468 *pc;
++	int ret;
++
++	pc = devm_kzalloc(dev, sizeof(*pc), GFP_KERNEL);
++	if (!pc)
++		return -ENOMEM;
++	pc->dev = dev;
++	pc->client = client;
++	pc->enabled = true;
++	pc->retry_after = jiffies;
++	mutex_init(&pc->lock);
++	INIT_DELAYED_WORK(&pc->work, pca9468_work);
++
++	ret = pca9468_rd(pc, PCA9468_REG_DEVICE_INFO);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "no response\n");
++	if (ret != PCA9468_DEVICE_ID)
++		return dev_err_probe(dev, -ENODEV, "unknown device id 0x%02x\n", ret);
++
++	pc->iin_max_ua = 2550000;
++	pc->ta_max_uv = 10500000;
++	pc->ichg_ua = 6000000;
++	pc->fsw = 3;
++	of_property_read_u32(dev->of_node, "nxp,input-current-limit-microamp", &pc->iin_max_ua);
++	of_property_read_u32(dev->of_node, "nxp,ta-max-microvolt", &pc->ta_max_uv);
++	of_property_read_u32(dev->of_node, "nxp,charge-current-microamp", &pc->ichg_ua);
++	of_property_read_u32(dev->of_node, "nxp,switching-frequency", &pc->fsw);
++	pc->iin_max_ua = min(pc->iin_max_ua, 3000000U);
++	pc->ta_max_uv = min(pc->ta_max_uv, 10500000U);
++	pc->ichg_ua = min(pc->ichg_ua, 6000000U);
++	pc->fsw &= 0x0f;
++
++	np = of_parse_phandle(dev->of_node, "samsung,usbc", 0);
++	if (!np)
++		return dev_err_probe(dev, -EINVAL, "no samsung,usbc\n");
++	pc->usbc = max77705_usbc_get(dev, np);
++	of_node_put(np);
++	if (IS_ERR(pc->usbc))
++		return dev_err_probe(dev, PTR_ERR(pc->usbc), "CCIC not ready\n");
++
++	pc->fg = devm_power_supply_get_by_reference(dev, "samsung,fuel-gauge");
++	if (IS_ERR_OR_NULL(pc->fg))
++		return dev_err_probe(dev, pc->fg ? PTR_ERR(pc->fg) : -EPROBE_DEFER,
++				     "fuel gauge not ready\n");
++
++	/* Standby until the loop decides otherwise */
++	ret = pca9468_upd(pc, PCA9468_REG_START_CTRL, PCA9468_START_STANDBY,
++			  PCA9468_START_STANDBY);
++	if (ret)
++		return dev_err_probe(dev, ret, "standby failed\n");
++
++	psy_cfg.drv_data = pc;
++	psy_cfg.fwnode = dev_fwnode(dev);
++	psy_cfg.attr_grp = pca9468_groups;
++	pc->psy = devm_power_supply_register(dev, &pca9468_psy_desc, &psy_cfg);
++	if (IS_ERR(pc->psy))
++		return dev_err_probe(dev, PTR_ERR(pc->psy), "power supply\n");
++
++	device_init_wakeup(dev, true);
++	pc->nb.notifier_call = pca9468_psy_notify;
++	ret = power_supply_reg_notifier(&pc->nb);
++	if (ret)
++		return ret;
++	ret = devm_add_action_or_reset(dev, pca9468_shutdown_dc, pc);
++	if (ret)
++		return ret;
++
++	mod_delayed_work(system_freezable_wq, &pc->work, msecs_to_jiffies(5000));
++	dev_info(dev, "PCA9468: iin %u uA, ta max %u uV, ichg %u uA\n",
++		 pc->iin_max_ua, pc->ta_max_uv, pc->ichg_ua);
++	return 0;
++}
++
++static void pca9468_i2c_shutdown(struct i2c_client *client)
++{
++	struct pca9468 *pc = power_supply_get_drvdata(i2c_get_clientdata(client) ?: NULL);
++
++	if (!pc)
++		return;
++	cancel_delayed_work_sync(&pc->work);
++	mutex_lock(&pc->lock);
++	pca9468_stop(pc, "shutdown", false);
++	mutex_unlock(&pc->lock);
++}
++
++static const struct of_device_id pca9468_of_match[] = {
++	{ .compatible = "nxp,pca9468" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, pca9468_of_match);
++
++static struct i2c_driver pca9468_driver = {
++	.driver = {
++		.name = "pca9468",
++		.of_match_table = pca9468_of_match,
++	},
++	.probe = pca9468_probe,
++	.shutdown = pca9468_i2c_shutdown,
++};
++module_i2c_driver(pca9468_driver);
++
++MODULE_DESCRIPTION("NXP PCA9468 direct charger with MAX77705 PPS");
++MODULE_LICENSE("GPL");
+-- 
+2.56.1
+

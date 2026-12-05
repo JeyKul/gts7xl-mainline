@@ -2,6 +2,13 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-05: direct charging in the kernel (0096, 0097)
+
+- 0096: max77705_usbc exports a PPS API (get/pps_apdo/pps_set/pps_stop/pps_active); debugfs `pps` uses it. 0097: `pca9468_charger` (module), DT node charger@57 with `samsung,usbc` and `samsung,fuel-gauge`. Loop = gts7xl-dc in the kernel: starts by itself on a PPS source when VBAT 3.5-4.20 V and batt 15-38 C, stops at 4.30 V (restart below 4.10 V), throttles at batt 38 C / die 85 C, stops at 42 C / 110 C, 3 faults per attach max, wakelock while running. IIN = max(ADC, fuel-gauge power / 95 %).
+- sysfs: /sys/class/power_supply/pca9468-charger/{enable,state}.
+- Built in a clean worktree src/linux-dc (HEAD + the two patches) with the tablet's /proc/config.gz and the initramfs extracted from the flashed boot (out/initramfs-20261205.cpio); DTB = running DTB (has a linux,cma node not in HEAD) + charger node (out/dc.dtb). Flashed out/dc.img; previous boot in backup/boot-history/boot-20261205-running.img. Boots, driver idle at 95 %. Loop not yet run (needs < ~80 %).
+- 100 W charger: all PDOs at 3 A (60 W); 5 A needs an e-marked cable, tablet max 45 W anyway.
+
 ## 2026-12-02: direct charging (PCA9468 + PPS)
 
 - Stock DT: `pca9468@57` on i2c-0 (same bus as the MAX77705), iin 2.55 A, ta-max-vol 10.5 V, ichg 6 A, 2:1 mode, fsw 3; `sec-direct-charger` with max77705 as main charger. Device ID 0x18 answers. Enable is the STANDBY_EN bit (the gpio173 in DT is parsed but unused by Samsung's driver).

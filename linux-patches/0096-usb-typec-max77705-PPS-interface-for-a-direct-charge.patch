@@ -1,0 +1,243 @@
+From ed2e8364050bec3f6dbf768a0136fc175f2cda23 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 18:39:47 +0100
+Subject: [PATCH 96/97] usb: typec: max77705: PPS interface for a direct
+ charger
+
+max77705_usbc_get/pps_apdo/pps_set/pps_stop/pps_active, the debugfs pps
+file now goes through them. The consumer gets a device link.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/usb/typec/max77705_usbc.c | 151 ++++++++++++++++++++++++------
+ include/linux/usb/max77705_usbc.h |  26 +++++
+ 2 files changed, 148 insertions(+), 29 deletions(-)
+ create mode 100644 include/linux/usb/max77705_usbc.h
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index be1b28057..2d0306701 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -37,6 +37,7 @@
+ #include <linux/regulator/consumer.h>
+ #include <linux/spinlock.h>
+ #include <linux/unaligned.h>
++#include <linux/usb/max77705_usbc.h>
+ #include <linux/usb/pd.h>
+ #include <linux/usb/pd_vdo.h>
+ #include <linux/usb/role.h>
+@@ -2126,39 +2127,30 @@ static int max77705_usbc_pdos_show(struct seq_file *s, void *unused)
+ DEFINE_SHOW_ATTRIBUTE(max77705_usbc_pdos);
+ 
+ /*
+- * "pos mV mA": move to (or adjust) the PPS contract of APDO pos and keep it
+- * alive; "off": back to the fixed PDO policy.
++ * PPS for the direct charger. Callers hold no locks; every request is
++ * checked against the source's APDO and MAX77705_PPS_MAX_MV/MA.
+  */
+-static ssize_t max77705_usbc_pps_write(struct file *file, const char __user *ubuf,
+-				       size_t count, loff_t *ppos)
++static int max77705_usbc_pps_stop_locked(struct max77705_usbc *u)
++{
++	u8 off = 0, result = 0xff;
++	int ret;
++
++	ret = u->pps ? max77705_usbc_cmd(u, MAX77705_OP_SET_PPS, &off, 1, &result, 1) : 0;
++	u->pps = false;
++	u->nr_requests = 0;
++	if (!ret)
++		max77705_usbc_pd_request(u);
++	return ret;
++}
++
++static int max77705_usbc_pps_set_locked(struct max77705_usbc *u, unsigned int pos,
++					unsigned int mv, unsigned int ma)
+ {
+-	struct max77705_usbc *u = file->private_data;
+-	unsigned int pos, mv, ma;
+-	char buf[32];
+ 	u8 req[4], result = 0xff;
+ 	int ret;
+ 
+-	if (count >= sizeof(buf))
++	if (!pos || pos > u->nr_src_pdos || !max77705_pps_apdo(u->src_pdos[pos - 1]))
+ 		return -EINVAL;
+-	if (copy_from_user(buf, ubuf, count))
+-		return -EFAULT;
+-	buf[count] = 0;
+-
+-	mutex_lock(&u->lock);
+-	if (!strncmp(buf, "off", 3)) {
+-		u8 off = 0;
+-
+-		ret = u->pps ? max77705_usbc_cmd(u, MAX77705_OP_SET_PPS, &off, 1, &result, 1) : 0;
+-		u->pps = false;
+-		u->nr_requests = 0;
+-		if (!ret)
+-			max77705_usbc_pd_request(u);
+-		goto out;
+-	}
+-	if (sscanf(buf, "%u %u %u", &pos, &mv, &ma) != 3 || pos > 255) {
+-		ret = -EINVAL;
+-		goto out;
+-	}
+ 	/*
+ 	 * As stock (pd.c:348): PPS mode on first, which starts at 5 V, then
+ 	 * the APDO request for the voltage wanted. The CCIC keeps re-requesting
+@@ -2186,11 +2178,110 @@ static ssize_t max77705_usbc_pps_write(struct file *file, const char __user *ubu
+ 		u->pps_ma = ma - ma % 50;
+ 	}
+ done:
+-	dev_info(u->dev, "PPS %u: %u mV %u mA: %d result %u\n", pos, mv, ma, ret, result);
++	dev_dbg(u->dev, "PPS %u: %u mV %u mA: %d result %u\n", pos, mv, ma, ret, result);
+ 	if (!ret && result != 0 && result != 1)
+ 		ret = -EIO;
+-out:
++	return ret;
++}
++
++struct max77705_usbc *max77705_usbc_get(struct device *consumer, struct device_node *np)
++{
++	struct i2c_client *client = of_find_i2c_device_by_node(np);
++	struct max77705_usbc *u;
++
++	if (!client)
++		return ERR_PTR(-EPROBE_DEFER);
++	u = i2c_get_clientdata(client);
++	/* Unbinding us unbinds the consumer first, so it never holds a stale u */
++	if (u && !device_link_add(consumer, &client->dev, DL_FLAG_AUTOREMOVE_CONSUMER))
++		u = ERR_PTR(-EINVAL);
++	put_device(&client->dev);
++	return u ? u : ERR_PTR(-EPROBE_DEFER);
++}
++EXPORT_SYMBOL_GPL(max77705_usbc_get);
++
++int max77705_usbc_pps_apdo(struct max77705_usbc *u, struct max77705_pps_apdo *apdo)
++{
++	unsigned int i;
++	int ret = -ENODEV;
++
++	mutex_lock(&u->lock);
++	for (i = 0; u->pd_contract && i < u->nr_src_pdos; i++) {
++		u32 pdo = u->src_pdos[i];
++
++		if (!max77705_pps_apdo(pdo))
++			continue;
++		apdo->pos = i + 1;
++		apdo->min_mv = pdo_pps_apdo_min_voltage(pdo);
++		apdo->max_mv = min(pdo_pps_apdo_max_voltage(pdo), MAX77705_PPS_MAX_MV);
++		apdo->max_ma = min(pdo_pps_apdo_max_current(pdo), MAX77705_PPS_MAX_MA);
++		ret = 0;
++		break;
++	}
+ 	mutex_unlock(&u->lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(max77705_usbc_pps_apdo);
++
++int max77705_usbc_pps_set(struct max77705_usbc *u, unsigned int pos,
++			  unsigned int mv, unsigned int ma)
++{
++	int ret;
++
++	mutex_lock(&u->lock);
++	ret = u->pd_contract ? max77705_usbc_pps_set_locked(u, pos, mv, ma) : -ENODEV;
++	mutex_unlock(&u->lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(max77705_usbc_pps_set);
++
++int max77705_usbc_pps_stop(struct max77705_usbc *u)
++{
++	int ret;
++
++	mutex_lock(&u->lock);
++	ret = max77705_usbc_pps_stop_locked(u);
++	mutex_unlock(&u->lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(max77705_usbc_pps_stop);
++
++bool max77705_usbc_pps_active(struct max77705_usbc *u)
++{
++	bool on;
++
++	mutex_lock(&u->lock);
++	on = u->pps && u->sel_pos == u->pps_pos;
++	mutex_unlock(&u->lock);
++	return on;
++}
++EXPORT_SYMBOL_GPL(max77705_usbc_pps_active);
++
++/*
++ * "pos mV mA": move to (or adjust) the PPS contract of APDO pos and keep it
++ * alive; "off": back to the fixed PDO policy. For tests while no direct
++ * charger driver is bound.
++ */
++static ssize_t max77705_usbc_pps_write(struct file *file, const char __user *ubuf,
++				       size_t count, loff_t *ppos)
++{
++	struct max77705_usbc *u = file->private_data;
++	unsigned int pos, mv, ma;
++	char buf[32];
++	int ret;
++
++	if (count >= sizeof(buf))
++		return -EINVAL;
++	if (copy_from_user(buf, ubuf, count))
++		return -EFAULT;
++	buf[count] = 0;
++
++	if (!strncmp(buf, "off", 3))
++		ret = max77705_usbc_pps_stop(u);
++	else if (sscanf(buf, "%u %u %u", &pos, &mv, &ma) != 3 || pos > 255)
++		ret = -EINVAL;
++	else
++		ret = max77705_usbc_pps_set(u, pos, mv, ma);
+ 	return ret ? ret : count;
+ }
+ 
+@@ -2390,6 +2481,8 @@ static int max77705_usbc_probe(struct i2c_client *client)
+ 	debugfs_create_file("pdos", 0400, u->debugfs, u, &max77705_usbc_pdos_fops);
+ 	debugfs_create_file("pps", 0200, u->debugfs, u, &max77705_usbc_pps_fops);
+ 
++	/* Last: the direct charger finds us through this (max77705_usbc_get) */
++	i2c_set_clientdata(client, u);
+ 	return 0;
+ 
+ err_put_role:
+diff --git a/include/linux/usb/max77705_usbc.h b/include/linux/usb/max77705_usbc.h
+new file mode 100644
+index 000000000..4d2caa9d0
+--- /dev/null
++++ b/include/linux/usb/max77705_usbc.h
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * MAX77705 CCIC: PPS contract control for a direct charger.
++ */
++#ifndef __LINUX_USB_MAX77705_USBC_H
++#define __LINUX_USB_MAX77705_USBC_H
++
++struct device;
++struct device_node;
++struct max77705_usbc;
++
++struct max77705_pps_apdo {
++	unsigned int pos;	/* 1-based PDO position */
++	unsigned int min_mv;
++	unsigned int max_mv;	/* already capped to the driver's hard limits */
++	unsigned int max_ma;
++};
++
++struct max77705_usbc *max77705_usbc_get(struct device *consumer, struct device_node *np);
++int max77705_usbc_pps_apdo(struct max77705_usbc *u, struct max77705_pps_apdo *apdo);
++int max77705_usbc_pps_set(struct max77705_usbc *u, unsigned int pos,
++			  unsigned int mv, unsigned int ma);
++int max77705_usbc_pps_stop(struct max77705_usbc *u);
++bool max77705_usbc_pps_active(struct max77705_usbc *u);
++
++#endif
+-- 
+2.56.1
+
