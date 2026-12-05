@@ -2,6 +2,15 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-05 night: Linux 7.4-rc5 through `pacman -Syu`
+
+- Kernel branch `gts7xl-7.4` (src/linux, worktree src/linux-74): v7.4-rc5 + our series, 99 of 101 applied (0075 UFS lane clocks and 0083 drm fence BUG dropped: upstream fixed both), max77705 PASS2 conflict resolved to upstream, misc/Makefile context, plus one fix: s5k-tab pad ops take `struct v4l2_subdev_client_info` (v7.4 API). Built with the tablet's config + olddefconfig, LOCALVERSION -1 -> 7.4.0-rc5-gts7xl-1; initramfs = the flashed one with mods/ swapped for 7.4 Wi-Fi modules (scratch swapmods.sh, same selection as stage1/assemble.sh).
+- module-repo.py: version_of handles rc (7.4.0-rc5-gts7xl-1 -> 7.4.0rc5.1-1; vercmp: 7.3.0-0 < 7.4.0rc5.1-1 < 7.4.0rc6.x < 7.4.0.x).
+- Flow: the running 7.3 kernel packaged as linux-gts7xl 7.3.0-0 (dc3.img) and installed once with `pacman -S --overwrite` (hook: "already holds this kernel"); 7.4 package published to [gts7xl]; on the tablet `pacman -Syu` -> one package, hook wrote boot (read-back OK, previous in /boot/gts7xl/boot-prev.img = dc3), kept 7.3 modules; reboot -> 7.4.0-rc5-gts7xl-1.
+- On 7.4: no failed units, no new kernel errors; DSI + DP, GPU, touch, pen, pogo keyboard/touchpad, Wi-Fi, BT + S Pen (docked, charging), speakers + stereo mic, sensord (accel/light/mag/gyro), 3 cameras capture, fuel gauge, Galaxy Companion. Not tested yet: direct charging (unplugged), suspend, HDMI picture.
+- /usr/lib/modules/7.3.0-gts7xl.nov8 moved to /boot/gts7xl/modules-7.3.0-gts7xl.nov8 (the hook removes unowned module trees).
+- Open: module-repo.py + linux-gts7xl.install + build.yml (CI) are still uncommitted; the CI path is not run. Decide whether the project base moves to 7.4 (then regenerate linux-patches from gts7xl-7.4).
+
 ## 2026-12-05 night: Galaxy Companion in the [gts7xl] repo
 
 - galaxy-companion 1.0.1-2 (built from JeyKul/galaxy-companion `integration` with packaging/arch/PKGBUILD) added to the `modules` release by hand: repo-add on the downloaded gts7xl.db, package + db uploaded with --clobber. Tablet: `pacman -Si gts7xl/galaxy-companion` works; arch-setup installs it.
