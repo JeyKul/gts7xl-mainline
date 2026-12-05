@@ -28,6 +28,7 @@
 #define SSC_MSG_ATTRIBUTES 128
 #define SSC_MSG_SUID_RESP 768		/* also the enable acknowledgement */
 #define SSC_MSG_REPORT 1025
+#define SSC_MSG_CAL 1022		/* sns_cal_event: bias, scale, matrix, status */
 
 #define SSC_ATTR_NAME 0
 #define SSC_ATTR_VENDOR 1

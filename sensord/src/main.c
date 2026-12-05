@@ -17,6 +17,8 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include "pb.h"
+
 #include "client.h"
 #include "fsrv.h"
 #include "listener.h"
@@ -157,6 +159,10 @@ static int cmd_list(int wait_s)
 struct stream {
 	struct ssc_uid uid;
 	const char *type;
+	/* --cal: a calibration sensor whose bias is subtracted from the samples */
+	struct ssc_uid cal_uid;
+	int has_cal, cal_status;
+	float bias[3];
 	int ui_fd;
 	unsigned long count, limit;
 	int done;
@@ -185,6 +191,30 @@ static int to_counts(float ms2)
 	return (int)(v < 0 ? v - 0.5 : v + 0.5);
 }
 
+/* sns_cal_event: field 1 bias, 2 scale_factor, 3 comp_matrix (floats), 4 status */
+static int parse_cal(const uint8_t *b, size_t l, float bias[3])
+{
+	struct pb_r r;
+	struct pb_field f;
+	int nb = 0, status = -1;
+
+	bias[0] = bias[1] = bias[2] = 0;
+	pb_r_init(&r, b, l);
+	while (pb_next(&r, &f)) {
+		if (f.field == 1 && f.wire == 2) {
+			size_t o;
+
+			for (o = 0; o + 4 <= f.len && nb < 3; o += 4)
+				memcpy(&bias[nb++], f.data + o, 4);
+		} else if (f.field == 1 && f.wire == 5 && nb < 3) {
+			bias[nb++] = pb_as_float(&f);
+		} else if (f.field == 4) {
+			status = (int)f.num;
+		}
+	}
+	return r.bad ? -1 : status;
+}
+
 static void on_sample(void *ctx, struct ssc_uid uid, uint32_t id, uint64_t ts, const uint8_t *b,
 		      size_t l)
 {
@@ -192,10 +222,29 @@ static void on_sample(void *ctx, struct ssc_uid uid, uint32_t id, uint64_t ts, c
 	float v[8];
 	int acc, n, i;
 
+	if (s->has_cal && uid.low == s->cal_uid.low && uid.high == s->cal_uid.high) {
+		float bias[3];
+		int status = id == SSC_MSG_CAL ? parse_cal(b, l, bias) : -1;
+
+		if (status >= 0) {
+			memcpy(s->bias, bias, sizeof(bias));
+			s->cal_status = status;
+		}
+		return;
+	}
 	if (uid.low != s->uid.low || uid.high != s->uid.high)
 		return;
 	if (id == SSC_MSG_SUID_RESP) { /* enable acknowledgement */
 		printf("# enabled\n");
+		return;
+	}
+	if (id == SSC_MSG_CAL) {
+		float bias[3];
+		int status = parse_cal(b, l, bias);
+
+		printf("cal t=%.6f %.4f %.4f %.4f status=%d\n", ts / 19200000.0,
+		       bias[0], bias[1], bias[2], status);
+		fflush(stdout);
 		return;
 	}
 	if (id != SSC_MSG_REPORT) {
@@ -206,6 +255,13 @@ static void on_sample(void *ctx, struct ssc_uid uid, uint32_t id, uint64_t ts, c
 	if (n < 0) {
 		printf("# malformed sample\n");
 		return;
+	}
+	if (s->has_cal) {
+		/* uncalibrated (status 0) samples pass through unchanged */
+		if (s->cal_status >= 1)
+			for (i = 0; i < 3 && i < n; i++)
+				v[i] -= s->bias[i];
+		acc = s->cal_status;
 	}
 	if (s->ui_fd >= 0) {
 		if (n >= 3) {
@@ -249,8 +305,8 @@ static void read_stream_attrs(void *ctx, int id, const struct ssc_attr_value *v)
 	}
 }
 
-static int run_stream(const char *type, float rate, unsigned long limit, int wait_s, int ui_fd,
-		      unsigned delivery)
+static int run_stream(const char *type, const char *cal, float rate, unsigned long limit,
+		      int wait_s, int ui_fd, unsigned delivery)
 {
 	struct client c;
 	struct ssc_uid uids[MAX_UIDS];
@@ -292,6 +348,29 @@ static int run_stream(const char *type, float rate, unsigned long limit, int wai
 	if (ret) {
 		fprintf(stderr, "enable %s: %s\n", type, strerror(-ret));
 		goto out;
+	}
+	if (cal) {
+		ret = client_suid(&c, cal, true, uids, MAX_UIDS);
+		if (ret <= 0) {
+			fprintf(stderr, "no %s sensor: %s\n", cal,
+				ret ? strerror(-ret) : "SUID returned none");
+			goto out;
+		}
+		struct stream_attrs ca = { .available = -1 };
+
+		s.cal_uid = uids[0];
+		s.has_cal = 1;
+		get_attrs(&c, s.cal_uid, read_stream_attrs, &ca);
+		if (ca.on_change) {	/* mag_cal is: continuous enable answers an error */
+			ret = client_request(&c, s.cal_uid, SSC_MSG_ENABLE_ON_CHANGE, NULL, 0, false);
+		} else {
+			n = ssc_body_rate(body, sizeof(body), rate);
+			ret = client_request(&c, s.cal_uid, SSC_MSG_ENABLE_CONTINUOUS, body, n, true);
+		}
+		if (ret) {
+			fprintf(stderr, "enable %s: %s\n", cal, strerror(-ret));
+			goto out;
+		}
 	}
 
 	/* The SSC may take a moment to spin a sensor up; on-change can be quiet forever. */
@@ -359,7 +438,7 @@ static int cmd_uinput(float rate, int wait_s)
 	fflush(stdout);
 
 	do {
-		ret = run_stream("accel", rate, 0, wait_s, fd, SSC_DELIVERY_NO_WAKEUP);
+		ret = run_stream("accel", NULL, rate, 0, wait_s, fd, SSC_DELIVERY_NO_WAKEUP);
 		if (!stop_flag)
 			sleep(3);
 	} while (!stop_flag);
@@ -386,6 +465,7 @@ static void usage(FILE *f)
 		"  --prop KEY=VALUE     answer for sns_registry get_property (also DIR/props)\n"
 		"  --rate HZ            stream rate (default 50; 20 with --uinput)\n"
 		"  --count N            stop --stream after N samples\n"
+		"  --cal TYPE           with --stream: subtract the bias of TYPE (e.g. mag_cal) once calibrated\n"
 		"  --wait S             seconds to wait for the SSC service (default 30)\n"
 		"  --verbose            log every call in --serve\n");
 }
@@ -394,7 +474,7 @@ int main(int argc, char **argv)
 {
 	enum { M_NONE, M_TRACE, M_SERVE, M_LIST, M_STREAM, M_UINPUT } mode = M_NONE;
 	enum { O_DEVICE = 256, O_ROOT, O_PROP, O_RATE, O_COUNT, O_WAIT, O_TRACE, O_SERVE, O_LIST,
-	       O_STREAM, O_UINPUT };
+	       O_STREAM, O_UINPUT, O_CAL };
 	static const struct option lo[] = {
 		{ "trace-fastrpc", required_argument, NULL, O_TRACE },
 		{ "serve", required_argument, NULL, O_SERVE },
@@ -406,6 +486,7 @@ int main(int argc, char **argv)
 		{ "prop", required_argument, NULL, O_PROP },
 		{ "rate", required_argument, NULL, O_RATE },
 		{ "count", required_argument, NULL, O_COUNT },
+		{ "cal", required_argument, NULL, O_CAL },
 		{ "wait", required_argument, NULL, O_WAIT },
 		{ "verbose", no_argument, NULL, 'v' },
 		{ "help", no_argument, NULL, 'h' },
@@ -413,7 +494,7 @@ int main(int argc, char **argv)
 	};
 	struct listener_prop props[FSRV_MAX_PROPS];
 	struct listener_opts lopts = { .device = DEFAULT_DEVICE, .props = props };
-	const char *arg = NULL;
+	const char *arg = NULL, *cal = NULL;
 	float rate = 0;
 	unsigned long count = 0;
 	int wait_s = 30, opt;
@@ -461,6 +542,9 @@ int main(int argc, char **argv)
 		case O_RATE:
 			rate = strtof(optarg, NULL);
 			break;
+		case O_CAL:
+			cal = optarg;
+			break;
 		case O_COUNT:
 			count = strtoul(optarg, NULL, 10);
 			break;
@@ -491,7 +575,7 @@ int main(int argc, char **argv)
 	case M_LIST:
 		return cmd_list(wait_s);
 	case M_STREAM:
-		return run_stream(arg, rate > 0 ? rate : 50, count, wait_s, -1, SSC_DELIVERY_WAKEUP);
+		return run_stream(arg, cal, rate > 0 ? rate : 50, count, wait_s, -1, SSC_DELIVERY_WAKEUP);
 	case M_UINPUT:
 		install_signals();
 		return cmd_uinput(rate > 0 ? rate : 20, wait_s);

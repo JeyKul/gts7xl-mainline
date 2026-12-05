@@ -85,7 +85,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 |---|---|---|
 | Accelerometer, auto-rotate | ✅ | LSM6DSO on the sensor DSP, through iio-sensor-proxy |
 | Gyroscope | ✅ | DSP stream into `ssc-motion-bridge` (IIO `ssc-gyro`, rad/s) through `gts7xl-sensord-motion@gyro` |
-| Magnetometer | 🟡 | AK0991x into `ssc-magn` (gauss), raw: about 2.8 G fixed offset from magnets in the tablet, not calibrated. Compass heading (DSP rotation vector) reaches iio-sensor-proxy and matches a phone; `Compass` app to test |
+| Magnetometer | ✅ | AK0991x into `ssc-magn` (gauss), hard-iron bias from the DSP's `mag_cal` (`gts7xl-sensord --cal`): learns from a few figure-8s, persists in the registry; calibrated field ~0.53 G. Compass heading (DSP rotation vector) reaches iio-sensor-proxy |
 | Ambient light, auto-brightness | ✅ | VEML3328 through `ssc-light-bridge` and iio-sensor-proxy; second light sensor and RGB missing |
 | Hall sensor (cover) | ✅ | The Book Cover Keyboard reports closed/open over pogo: closing sleeps, opening wakes. `gpio157` (stock flip-cover hall) never reacts to it and is unused |
 

@@ -2,6 +2,12 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-05: magnetometer calibration
+
+- No Samsung mag data in efs/sec_efs (FactoryApp/sensors empty). Persist registry: ak0991x fac_cal corr_mat (soft iron, applied in the DSP), fac_cal bias 0, sns_mag_cal_persist_s0c0 (gauss) from stock: accuracy 0.
+- Raw field ~375 uT (hard iron). `mag_cal` (on-change, sns_cal_event msg 1022: packed bias field 1, status field 4) converged after ~16 s of figure-8s without the cover: bias (-123.5, 22.9, 329.4) uT, status 2, and the DSP wrote it back to the registry (accuracy 2).
+- sensord: decodes msg 1022 (`--stream mag_cal` prints `cal ...`), new `--cal TYPE` enables the cal sensor on the same client (on-change enable, continuous answers error event 130) and subtracts its bias once status >= 1; accuracy = cal status. gts7xl-sensord-motion mag uses `--cal mag_cal`. ssc-magn now ~0.53 G.
+
 ## 2026-12-05: main mic (DMIC1) works
 
 - VA DMIC MUX0 = DMIC0/1/2/3 all carry signal (mono, hw:0,1, Pulse source suspended). 700 Hz tone from the speakers (Goertzel): silence ~0-2, tone ~1000 on DMIC0, 1, 2 and 3. DMIC0 = DMIC1 and DMIC2 = DMIC3 nearly sample-identical: two mics on the two data lines (gpio7, gpio9). DMIC4/5 read 0 (gpio12/13 not muxed; stock gives DMIC5 MIC BIAS External2).

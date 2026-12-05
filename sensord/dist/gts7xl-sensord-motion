@@ -3,7 +3,7 @@
 # (linux-patches/0067), where ordinary IIO readers find them:
 #
 #   gyro     gyroscope, rad/s     -> ssc-gyro     in_anglvel_{x,y,z}_input
-#   mag      magnetometer, uT     -> ssc-magn     in_magn_{x,y,z}_input (gauss)
+#   mag      magnetometer, uT, minus the mag_cal bias -> ssc-magn in_magn_{x,y,z}_input (gauss)
 #   compass  heading from the DSP's rotation vector -> ssc-compass, read by
 #            iio-sensor-proxy's compass (GeoClue). Streams only while a reader
 #            has the compass buffer enabled.
@@ -14,8 +14,10 @@
 set -u
 what=${1:-}
 case "$what" in
-gyro) dev=ssc-gyro; type=gyro ;;
-mag) dev=ssc-magn; type=mag ;;
+gyro) dev=ssc-gyro; type=gyro; cal= ;;
+# hard-iron bias from the DSP's mag_cal (learns while the tablet moves,
+# persists in the registry); raw values until it is calibrated
+mag) dev=ssc-magn; type=mag; cal="--cal mag_cal" ;;
 compass) dev=ssc-compass; type=rotv ;;
 *) echo "usage: $0 gyro|mag|compass" >&2; exit 2 ;;
 esac
@@ -25,7 +27,7 @@ D=$(dirname "$N")
 
 if [ "$what" != compass ]; then
 	if [ "$what" = gyro ]; then ch=anglvel; div=1; else ch=magn; div=100; fi
-	stdbuf -oL gts7xl-sensord --stream "$type" --rate 10 --wait 300 |
+	stdbuf -oL gts7xl-sensord --stream "$type" $cal --rate 10 --wait 300 |
 		awk -v d="$D" -v ch="$ch" -v div="$div" '
 		$1 == "'"$type"'" && NF >= 6 {
 			t = $2; sub(/^t=/, "", t)
