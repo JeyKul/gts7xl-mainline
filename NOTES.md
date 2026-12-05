@@ -2,6 +2,11 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-05: main mic (DMIC1) works
+
+- VA DMIC MUX0 = DMIC0/1/2/3 all carry signal (mono, hw:0,1, Pulse source suspended). 700 Hz tone from the speakers (Goertzel): silence ~0-2, tone ~1000 on DMIC0, 1, 2 and 3. DMIC0 = DMIC1 and DMIC2 = DMIC3 nearly sample-identical: two mics on the two data lines (gpio7, gpio9). DMIC4/5 read 0 (gpio12/13 not muxed; stock gives DMIC5 MIC BIAS External2).
+- "Main mic reads zero" is outdated (likely fixed by input-enable on dmic01 data). Stereo needs the VA_CODEC_DMA_TX_0 1-channel fixup in sm8250.c lifted. Test script: scratch mictest.sh.
+
 ## 2026-12-05: direct charging in the kernel (0096, 0097)
 
 - 0096: max77705_usbc exports a PPS API (get/pps_apdo/pps_set/pps_stop/pps_active); debugfs `pps` uses it. 0097: `pca9468_charger` (module), DT node charger@57 with `samsung,usbc` and `samsung,fuel-gauge`. Loop = gts7xl-dc in the kernel: starts by itself on a PPS source when VBAT 3.5-4.20 V and batt 15-38 C, stops at 4.30 V (restart below 4.10 V), throttles at batt 38 C / die 85 C, stops at 42 C / 110 C, 3 faults per attach max, wakelock while running. IIN = max(ADC, fuel-gauge power / 95 %).
