@@ -18,11 +18,13 @@ pacman-key --populate archlinuxarm
 pacman -Rdd --noconfirm linux-aarch64 || true
 DESKTOP=${DESKTOP:-gnome}
 BASE="networkmanager pulseaudio pulseaudio-alsa pulseaudio-bluetooth bluez bluez-utils alsa-utils mesa swh-plugins sudo psmisc python python-dbus python-cairo iio-sensor-proxy python-gobject gtk4 libcamera libcamera-tools gst-plugin-libcamera gst-plugin-gtk4 gst-plugins-base gst-plugins-good gst-python v4l-utils vulkan-icd-loader vulkan-freedreno vulkan-tools linux-firmware libgpiod geoclue libnotify tuned tuned-ppd btrfs-progs cryptsetup"
-GNOME="gdm gnome-shell gnome-session gnome-settings-daemon gnome-control-center gnome-console gnome-text-editor gnome-system-monitor nautilus gnome-keyring gvfs xdg-desktop-portal-gnome adwaita-fonts"
+# Galaxy Companion's front ends (the package lists them as optional)
+KDE_COMPANION="pyside6 kirigami kirigami-addons"
+GNOME="libadwaita python-markdown-it-py gdm gnome-shell gnome-session gnome-settings-daemon gnome-control-center gnome-console gnome-text-editor gnome-system-monitor nautilus gnome-keyring gvfs xdg-desktop-portal-gnome adwaita-fonts"
 case "$DESKTOP" in
 gnome) PKGS="$GNOME"; DM=gdm ;;
-kde) PKGS="plasma-desktop plasma-nm plasma-pa bluedevil kscreen konsole dolphin sddm"; DM=sddm ;;
-kde-mobile) PKGS="plasma-mobile plasma-keyboard plasma-nm plasma-pa bluedevil konsole dolphin sddm"; DM=sddm ;;
+kde) PKGS="plasma-desktop plasma-nm plasma-pa bluedevil kscreen konsole dolphin sddm $KDE_COMPANION"; DM=sddm ;;
+kde-mobile) PKGS="plasma-mobile plasma-keyboard plasma-nm plasma-pa bluedevil konsole dolphin sddm $KDE_COMPANION"; DM=sddm ;;
 phosh) PKGS="phosh phoc squeekboard gdm gnome-control-center gnome-console nautilus gnome-keyring adwaita-fonts"; DM=gdm ;;
 *) echo "unknown desktop $DESKTOP"; exit 1 ;;
 esac
@@ -35,6 +37,9 @@ SigLevel = Optional TrustAll
 Server = https://github.com/JeyKul/gts7xl-mainline/releases/download/modules
 CONF
 pacman -Syu --noconfirm --needed --overwrite '/etc/dconf/*' $BASE $PKGS
+# S Pen remote and actions, keyboard cover keys, haptics: Galaxy Companion
+# (github.com/agcarbajo/galaxy-companion), packaged in the [gts7xl] repo
+pacman -S --noconfirm --needed galaxy-companion || echo "galaxy-companion is not in the [gts7xl] repo"
 
 # Sensor DSP client, see sensord/ in the project. gcc only for the build.
 if [ -d /tmp/gts7xl-sensord-src ]; then
@@ -81,7 +86,7 @@ systemctl mask alsa-restore alsa-state
 # /etc/resolv.conf points at systemd-resolved, and NetworkManager feeds it
 systemctl enable systemd-resolved
 systemctl enable NetworkManager "$DM" bluetooth systemd-timesyncd \
-  gts7xl-firstboot gts7xl-hw gts7xl-bt-addr gts7xl-charge-control gts7xl-charge-log gts7xl-early-log gts7xl-spen gts7xl-webcam gts7xl-gnss gts7xl-power gts7xl-cover-touch gts7xl-rtc-offset gts7xl-rtc-offset-save.path tuned tuned-ppd \
+  gts7xl-firstboot gts7xl-hw gts7xl-bt-addr gts7xl-charge-control gts7xl-charge-log gts7xl-early-log gts7xl-webcam gts7xl-gnss gts7xl-power gts7xl-cover-touch gts7xl-rtc-offset gts7xl-rtc-offset-save.path tuned tuned-ppd \
   $([ -e /etc/systemd/system/gts7xl-sensord-setup.service ] && echo gts7xl-sensord-setup)
 systemctl --global enable gts7xl-audio-sleep
 systemctl set-default graphical.target
