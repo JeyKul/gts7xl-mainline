@@ -18,11 +18,16 @@ amixer -q -c 0 cset name="PRIMARY_TDM_RX_0 Audio Mixer MultiMedia1" 1
 # HDMI/DisplayPort over USB-C plays from MultiMedia3 (hw:0,2)
 amixer -q -c 0 cset name="DISPLAY_PORT_RX Audio Mixer MultiMedia3" 1
 
-# Microphone: the sub mic, DMIC3, needs +24 dB
+# Microphones, both need +24 dB: left = main mic (DMIC1, DEC0),
+# right = sub mic (DMIC3, DEC1). Stock records the same two.
 amixer -q -c 0 cset name="VA DEC0 MUX" VA_DMIC
-amixer -q -c 0 cset name="VA DMIC MUX0" DMIC3
+amixer -q -c 0 cset name="VA DMIC MUX0" DMIC1
 amixer -q -c 0 cset name="VA_AIF1_CAP Mixer DEC0" 1
 amixer -q -c 0 cset name="VA_DEC0 Volume" 108
+amixer -q -c 0 cset name="VA DEC1 MUX" VA_DMIC
+amixer -q -c 0 cset name="VA DMIC MUX1" DMIC3
+amixer -q -c 0 cset name="VA_AIF1_CAP Mixer DEC1" 1
+amixer -q -c 0 cset name="VA_DEC1 Volume" 108
 amixer -q -c 0 cset name="MultiMedia2 Mixer VA_CODEC_DMA_TX_0" 1
 
 # Offer the speakers to the desktop's PulseAudio once it is running
@@ -46,7 +51,7 @@ want sinks speakers module-alsa-sink device=hw:0,0 sink_name=speakers sink_prope
 pa set-sink-volume speakers 30%
 want sinks limited module-ladspa-sink sink_name=limited sink_master=speakers plugin=fast_lookahead_limiter_1913 label=fastLookaheadLimiter control=0,-6,0.025 channels=4 channel_map=front-left,front-right,rear-left,rear-right sink_properties=device.description=Limited
 pa set-default-sink limited
-want sources mic module-alsa-source device=hw:0,1 source_name=mic source_properties=device.description=Microphone rate=48000 format=s16le channels=1
+want sources mic module-alsa-source device=hw:0,1 source_name=mic source_properties=device.description=Microphone rate=48000 format=s16le channels=2 channel_map=front-left,front-right
 pa set-default-source mic
 
 # HDMI sink only while a display is connected: opening the DP port with

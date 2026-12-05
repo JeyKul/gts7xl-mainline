@@ -54,7 +54,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | Hardware | State | Notes |
 |---|---|---|
 | 4 speakers, CS35L41 amps | ✅ | 4.0, protection firmware and factory calibration loaded; stock gain, software limiter in front |
-| Microphones | 🟡 | Sub mic works, main mic reads zero |
+| Microphones | ✅ | Both mics as the stereo Pulse source `mic`: left main (DMIC1), right sub (DMIC3), VA macro (0098) |
 | USB-C headphones | ✅ | Digital USB-C adapters and headsets (USB Audio class) play; PulseAudio switches to them on plug-in (tested with a CX31993 DAC, 2026-11-08). Passive analog adapters untested |
 
 ### Connectivity

@@ -5,6 +5,7 @@ Short dated findings, newest first. Status lives in README.md.
 ## 2026-12-05: main mic (DMIC1) works
 
 - VA DMIC MUX0 = DMIC0/1/2/3 all carry signal (mono, hw:0,1, Pulse source suspended). 700 Hz tone from the speakers (Goertzel): silence ~0-2, tone ~1000 on DMIC0, 1, 2 and 3. DMIC0 = DMIC1 and DMIC2 = DMIC3 nearly sample-identical: two mics on the two data lines (gpio7, gpio9). DMIC4/5 read 0 (gpio12/13 not muxed; stock gives DMIC5 MIC BIAS External2).
+- 0098 drops the 1-channel VA fixup; audio-up routes DEC0 = DMIC1 (main, left), DEC1 = DMIC3 (sub, right), Pulse `mic` 2ch. Through Pulse with the tone: 3088 / 2962, silence 0 / 0. Module swapped live (no reboot).
 - "Main mic reads zero" is outdated (likely fixed by input-enable on dmic01 data). Stereo needs the VA_CODEC_DMA_TX_0 1-channel fixup in sm8250.c lifted. Test script: scratch mictest.sh.
 
 ## 2026-12-05: direct charging in the kernel (0096, 0097)
