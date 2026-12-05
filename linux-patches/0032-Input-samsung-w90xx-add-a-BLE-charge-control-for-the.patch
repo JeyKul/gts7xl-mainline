@@ -1,7 +1,8 @@
-From 7c960f85cf6768e6cb84fd0dd3d8dc488820b8d9 Mon Sep 17 00:00:00 2001
+From 7aee2547d33571fe6d547cb6935409bce82c68f8 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 19:32:58 +0100
-Subject: [PATCH] Input: samsung-w90xx: add a BLE charge control for the S Pen
+Subject: [PATCH 032/100] Input: samsung-w90xx: add a BLE charge control for
+ the S Pen
 
 Writing 0 then 1 sends the disable and enable charging commands, which makes
 the pen advertise over Bluetooth LE for a few seconds, as on stock.
@@ -12,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 34 insertions(+)
 
 diff --git a/drivers/input/touchscreen/samsung-w90xx.c b/drivers/input/touchscreen/samsung-w90xx.c
-index f837fe8ae..389c6befe 100644
+index f837fe8aebb8..389c6befe034 100644
 --- a/drivers/input/touchscreen/samsung-w90xx.c
 +++ b/drivers/input/touchscreen/samsung-w90xx.c
 @@ -132,6 +132,39 @@ static int w90xx_probe(struct i2c_client *client)
@@ -64,5 +65,5 @@ index f837fe8ae..389c6befe 100644
  	.probe = w90xx_probe,
  };
 -- 
-2.56.0
+2.56.1
 

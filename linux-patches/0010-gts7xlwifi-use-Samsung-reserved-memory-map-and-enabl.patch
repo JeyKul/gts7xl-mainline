@@ -1,8 +1,8 @@
-From e333263ff1b6f4919d92c8f7c3d2db31555cbc17 Mon Sep 17 00:00:00 2001
+From 74f67b3421f6008a06f5977787e333be082df29a Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sun, 1 Nov 2026 13:58:06 +0100
-Subject: [PATCH 10/15] gts7xlwifi: use Samsung reserved memory map and enable
- ADSP
+Subject: [PATCH 010/100] gts7xlwifi: use Samsung reserved memory map and
+ enable ADSP
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 62 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index f799ab08b..0a2598b09 100644
+index f799ab08bf3c..0a2598b0946a 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -160,6 +160,68 @@ wifi@0 {
@@ -83,5 +83,5 @@ index f799ab08b..0a2598b09 100644
  	panel = <&fb_panel>;
  
 -- 
-2.56.0
+2.56.1
 

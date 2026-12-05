@@ -1,8 +1,8 @@
-From 0ff17aebcc6b83b856b1b58d738205241267a4cb Mon Sep 17 00:00:00 2001
+From de7083f02404d81c4ff6e911d963c73e0bddd35f Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sun, 8 Nov 2026 01:17:11 +0100
-Subject: [PATCH 61/63] media: i2c: dw9807-vcm: skip system sleep while runtime
- suspended
+Subject: [PATCH 061/100] media: i2c: dw9807-vcm: skip system sleep while
+ runtime suspended
 
 The system sleep ops called the runtime suspend callback directly. A lens
 that is already runtime suspended has its supply off, so the I2C writes
@@ -15,10 +15,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 2 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/media/i2c/dw9807-vcm.c b/drivers/media/i2c/dw9807-vcm.c
-index 3437e3720..0a360578d 100644
+index b35af6b5f756..d17812608139 100644
 --- a/drivers/media/i2c/dw9807-vcm.c
 +++ b/drivers/media/i2c/dw9807-vcm.c
-@@ -321,7 +321,8 @@ static const struct of_device_id dw9807_of_table[] = {
+@@ -320,7 +320,8 @@ static const struct of_device_id dw9807_of_table[] = {
  MODULE_DEVICE_TABLE(of, dw9807_of_table);
  
  static const struct dev_pm_ops dw9807_pm_ops = {
@@ -29,5 +29,5 @@ index 3437e3720..0a360578d 100644
  };
  
 -- 
-2.56.0
+2.56.1
 

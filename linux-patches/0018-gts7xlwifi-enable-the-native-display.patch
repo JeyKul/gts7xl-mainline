@@ -1,14 +1,14 @@
-From 8611391d2fc90e4e21b5adc3638ec4e3f62dcc58 Mon Sep 17 00:00:00 2001
+From c33f35f15b1775bce9aa4830b5c224899fc07b30 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sun, 1 Nov 2026 20:29:18 +0100
-Subject: [PATCH 18/19] gts7xlwifi: enable the native display
+Subject: [PATCH 018/100] gts7xlwifi: enable the native display
 
 ---
  .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    | 63 +++++++++++++++++--
  1 file changed, 58 insertions(+), 5 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 50cc9191e..7bb849807 100644
+index 50cc9191e722..7bb8498074af 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -274,6 +274,41 @@ dai@2 {
@@ -96,5 +96,5 @@ index 50cc9191e..7bb849807 100644
  		pins = "gpio90";
  		function = "gpio";
 -- 
-2.56.0
+2.56.1
 

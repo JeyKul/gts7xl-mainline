@@ -1,15 +1,15 @@
-From c78ab52dd16b32942cde43e10a960d99cd7d14ec Mon Sep 17 00:00:00 2001
+From 9b2bea043820e019ceaf6f5963a5183e676dfb66 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sun, 1 Nov 2026 20:38:17 +0100
-Subject: [PATCH] drm/panel: s6tuum3: fix brightness range, add 120Hz and 60Hz
- modes
+Subject: [PATCH 020/100] drm/panel: s6tuum3: fix brightness range, add 120Hz
+ and 60Hz modes
 
 ---
  drivers/gpu/drm/panel/panel-samsung-s6tuum3.c | 88 +++++++++++++++----
  1 file changed, 69 insertions(+), 19 deletions(-)
 
 diff --git a/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
-index 884204409..da10b0dbb 100644
+index 884204409511..da10b0dbbd89 100644
 --- a/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 +++ b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 @@ -14,13 +14,15 @@
@@ -144,5 +144,5 @@ index 884204409..da10b0dbb 100644
  
  static const struct drm_panel_funcs s6tuum3_funcs = {
 -- 
-2.56.0
+2.56.1
 

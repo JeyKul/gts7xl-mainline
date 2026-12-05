@@ -1,7 +1,7 @@
-From 772f918bda05f5e378ebec21287d6d698527f1ff Mon Sep 17 00:00:00 2001
+From 3433ae71dd413353b742033e013a81d392505c67 Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sun, 1 Nov 2026 13:51:59 +0100
-Subject: [PATCH 09/15] gts7xlwifi: add Wacom W90xx pen driver
+Subject: [PATCH 009/100] gts7xlwifi: add Wacom W90xx pen driver
 
 Protocol from Samsung's driver. Axis range calibrated by hand, because the
 stock device tree values did not match this digitizer.
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 drivers/input/touchscreen/samsung-w90xx.c
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 83cdf8b72..f799ab08b 100644
+index 83cdf8b72acb..f799ab08bf3c 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -81,6 +81,15 @@ vreg_pmu_pcie_1p8: ldo9 {
@@ -76,7 +76,7 @@ index 83cdf8b72..f799ab08b 100644
  		int-pins {
  			pins = "gpio31";
 diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
-index 18debd544..258124891 100644
+index 18debd544d33..2581248916b6 100644
 --- a/drivers/input/touchscreen/Kconfig
 +++ b/drivers/input/touchscreen/Kconfig
 @@ -1247,6 +1247,12 @@ config TOUCHSCREEN_FTS5CU56A
@@ -93,7 +93,7 @@ index 18debd544..258124891 100644
  	tristate "STMicroelectronics STMFTS touchscreen"
  	depends on I2C
 diff --git a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makefile
-index 7912b1238..4d0e3750e 100644
+index 7912b12389dc..4d0e3750eca4 100644
 --- a/drivers/input/touchscreen/Makefile
 +++ b/drivers/input/touchscreen/Makefile
 @@ -120,3 +120,4 @@ obj-$(CONFIG_TOUCHSCREEN_IQS5XX)	+= iqs5xx.o
@@ -103,7 +103,7 @@ index 7912b1238..4d0e3750e 100644
 +obj-$(CONFIG_TOUCHSCREEN_SAMSUNG_W90XX)	+= samsung-w90xx.o
 diff --git a/drivers/input/touchscreen/samsung-w90xx.c b/drivers/input/touchscreen/samsung-w90xx.c
 new file mode 100644
-index 000000000..f837fe8ae
+index 000000000000..f837fe8aebb8
 --- /dev/null
 +++ b/drivers/input/touchscreen/samsung-w90xx.c
 @@ -0,0 +1,151 @@
@@ -259,5 +259,5 @@ index 000000000..f837fe8ae
 +MODULE_DESCRIPTION("Wacom W90xx pen digitizer driver");
 +MODULE_LICENSE("GPL");
 -- 
-2.56.0
+2.56.1
 

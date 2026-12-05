@@ -1,7 +1,7 @@
-From 9a3e639c3ae863af832384a40ec0f159b21ad52e Mon Sep 17 00:00:00 2001
+From 10c86d159445d9881e5b13f8b2a6a27be03339e8 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sat, 7 Nov 2026 14:03:42 +0100
-Subject: [PATCH 54/54] arm64: dts: qcom: gts7xlwifi: describe the MAX77705
+Subject: [PATCH 054/100] arm64: dts: qcom: gts7xlwifi: describe the MAX77705
  USB-C port
 
 Add the max77705-usbc CCIC with its usb-c-connector (dual role, sink
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 60 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 015b894db..c03f7f306 100644
+index 015b894db39b..c03f7f306e20 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -10,6 +10,7 @@
@@ -98,5 +98,5 @@ index 015b894db..c03f7f306 100644
 +	remote-endpoint = <&max77705_typec_hs>;
 +};
 -- 
-2.56.0
+2.56.1
 

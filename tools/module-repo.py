@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Move optional kernel modules out of a modules_install tree into a pacman repo.
 
-Usage: module-repo.py <modules_install root> <output dir> <package release>
+Usage: module-repo.py modules <modules_install root> <output dir>
+       module-repo.py kernel <modules_install root> <output dir> <boot.img> <install hook>
 Needs only Python, so it also runs on the CI machine, which has no pacman.
 """
 import gzip
 import hashlib
 import io
 import os
+import re
 import sys
 import tarfile
 import time
@@ -45,67 +47,145 @@ def packages():
                 yield name, desc, files.split()
 
 
-def build(root, out, release, kernel, name, desc, files):
-    base = os.path.join("usr/lib/modules", kernel, "kernel")
-    version = kernel.split("-")[0] + "-" + release
-    blobs = []
-    for rel in files:
-        path = os.path.join(root, "lib/modules", kernel, "kernel", rel)
-        with open(path, "rb") as f:
-            blobs.append((os.path.join(base, rel), f.read()))
-        os.remove(path)
+def version_of(kernel):
+    """7.3.0-gts7xl-85 -> 7.3.0.85-1 (CI builds), 7.4.0-rc5-gts7xl-86 -> 7.4.0rc5.86-1
+    (release candidates sort before the release in pacman's vercmp),
+    7.3.0-gts7xl -> 7.3.0-0 (local builds)"""
+    m = re.fullmatch(r"(\d+\.\d+\.\d+)(?:-(rc\d+))?-gts7xl(?:-(\d+))?", kernel)
+    if not m:
+        sys.exit(f"unexpected kernel release {kernel}")
+    base = m[1] + (m[2] or "")
+    return f"{base}.{m[3]}-1" if m[3] else f"{base}-0"
 
-    size = sum(len(b) for _, b in blobs)
-    now = int(time.time())
-    pkginfo = (f"pkgname = {name}\npkgbase = {name}\npkgver = {version}\npkgdesc = {desc}\n"
-               f"url = {URL}\nbuilddate = {now}\npackager = {PACKAGER}\nsize = {size}\n"
-               f"arch = {ARCH}\nlicense = GPL-2.0-only\n")
-    install = (f"post_install() {{\n  depmod {kernel}\n}}\n"
-               f"post_upgrade() {{\n  depmod {kernel}\n}}\n"
-               f"post_remove() {{\n  depmod {kernel}\n}}\n")
 
-    filename = f"{name}-{version}-{ARCH}.pkg.tar.gz"
-    pkg = os.path.join(out, filename)
+def make_pkg(out, name, version, desc, files, install, depends=(), backup=()):
+    """files: [(path inside the package, bytes, mode)]. Writes the package, returns its path."""
+    size = sum(len(d) for _, d, _ in files)
+    lines = [f"pkgname = {name}", f"pkgbase = {name}", f"pkgver = {version}", f"pkgdesc = {desc}",
+             f"url = {URL}", f"builddate = {int(time.time())}", f"packager = {PACKAGER}",
+             f"size = {size}", f"arch = {ARCH}", "license = GPL-2.0-only"]
+    lines += [f"depend = {d}" for d in depends]
+    lines += [f"backup = {b}" for b in backup]
+    pkg = os.path.join(out, f"{name}-{version}-{ARCH}.pkg.tar.gz")
     with tarfile.open(pkg, "w:gz") as tar:
-        add(tar, ".PKGINFO", pkginfo.encode())
+        add(tar, ".PKGINFO", ("\n".join(lines) + "\n").encode())
         add(tar, ".INSTALL", install.encode())
         made = set()
-        for path, data in blobs:
+        for path, data, mode in files:
             parts = os.path.dirname(path).split("/")
             for i in range(1, len(parts) + 1):
                 d = "/".join(parts[:i])
                 if d not in made:
                     made.add(d)
                     add_dir(tar, d + "/")
-            add(tar, path, data)
-
-    with open(pkg, "rb") as f:
-        blob = f.read()
-    desc_file = (f"%FILENAME%\n{filename}\n\n%NAME%\n{name}\n\n%BASE%\n{name}\n\n"
-                 f"%VERSION%\n{version}\n\n%DESC%\n{desc}\n\n%CSIZE%\n{len(blob)}\n\n"
-                 f"%ISIZE%\n{size}\n\n%SHA256SUM%\n{hashlib.sha256(blob).hexdigest()}\n\n"
-                 f"%URL%\n{URL}\n\n%ARCH%\n{ARCH}\n\n%BUILDDATE%\n{now}\n\n"
-                 f"%PACKAGER%\n{PACKAGER}\n\n")
-    return f"{name}-{version}", desc_file
+            add(tar, path, data, mode)
+    return pkg
 
 
-def main():
-    root, out, release = sys.argv[1:4]
-    os.makedirs(out, exist_ok=True)
+def build(root, out, kernel, name, desc, files):
+    """One optional module package; the files leave the modules_install tree"""
+    base = os.path.join("usr/lib/modules", kernel, "kernel")
+    version = version_of(kernel)
+    blobs = []
+    for rel in files:
+        path = os.path.join(root, "lib/modules", kernel, "kernel", rel)
+        with open(path, "rb") as f:
+            blobs.append((os.path.join(base, rel), f.read(), 0o644))
+        os.remove(path)
+    install = (f"post_install() {{\n  depmod {kernel}\n}}\n"
+               f"post_upgrade() {{\n  depmod {kernel}\n}}\n"
+               f"post_remove() {{\n  depmod {kernel}\n}}\n")
+    # Only loads into the kernel it was built with
+    return make_pkg(out, name, version, desc, blobs, install, depends=[f"linux-gts7xl={version}"])
+
+
+def build_kernel(root, out, boot_img, hook):
+    """linux-gts7xl: every module still in the tree plus the boot image; its install hook
+    writes the boot partition on the tablet"""
+    kernel = os.listdir(os.path.join(root, "lib/modules"))[0]
+    files = []
+    top = os.path.join(root, "lib/modules", kernel)
+    for d, _, names in os.walk(top):
+        for n in sorted(names):
+            p = os.path.join(d, n)
+            if os.path.islink(p):
+                continue
+            with open(p, "rb") as f:
+                files.append(("usr/lib/modules/" + kernel + "/" + os.path.relpath(p, top), f.read(), 0o644))
+    with open(boot_img, "rb") as f:
+        files.append((f"usr/lib/gts7xl/boot/boot-{kernel}.img", f.read(), 0o644))
+    with open(hook) as f:
+        install = f.read().replace("@KERNEL@", kernel)
+    return make_pkg(out, "linux-gts7xl", version_of(kernel),
+                    "Linux for the Galaxy Tab S7+ (SM-T970): kernel, modules and boot image", files, install)
+
+
+def write_db(out):
+    """Repo database from every package in out (old versions stay downloadable, newest wins)"""
+    newest = {}
+    for fn in sorted(os.listdir(out)):
+        if not fn.endswith(".pkg.tar.gz"):
+            continue
+        with tarfile.open(os.path.join(out, fn)) as t:
+            info = {}
+            for line in t.extractfile(".PKGINFO").read().decode().splitlines():
+                k, _, v = line.partition(" = ")
+                info.setdefault(k, []).append(v)
+        name, ver = info["pkgname"][0], info["pkgver"][0]
+        old = newest.get(name)
+        if old is None or vercmp(ver, old[1]) > 0:
+            newest[name] = (fn, ver, info)
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as db:
+        for name, (fn, ver, info) in sorted(newest.items()):
+            with open(os.path.join(out, fn), "rb") as f:
+                blob = f.read()
+            d = (f"%FILENAME%\n{fn}\n\n%NAME%\n{name}\n\n%BASE%\n{name}\n\n%VERSION%\n{ver}\n\n"
+                 f"%DESC%\n{info['pkgdesc'][0]}\n\n%CSIZE%\n{len(blob)}\n\n%ISIZE%\n{info['size'][0]}\n\n"
+                 f"%SHA256SUM%\n{hashlib.sha256(blob).hexdigest()}\n\n"
+                 f"%URL%\n{info.get('url', [URL])[0]}\n\n%ARCH%\n{info.get('arch', [ARCH])[0]}\n\n"
+                 f"%BUILDDATE%\n{info['builddate'][0]}\n\n"
+                 f"%PACKAGER%\n{info.get('packager', [PACKAGER])[0]}\n\n")
+            if info.get("depend"):
+                d += "%DEPENDS%\n" + "\n".join(info["depend"]) + "\n\n"
+            add_dir(db, f"{name}-{ver}/")
+            add(db, f"{name}-{ver}/desc", d.encode())
+            print("in db", name, ver)
+    with open(os.path.join(out, REPO + ".db"), "wb") as f:
+        f.write(gzip.compress(raw.getvalue()))
+
+
+def vercmp(a, b):
+    """Enough of pacman's vercmp for these versions: numeric dotted pkgver, then pkgrel"""
+    def key(v):
+        ver, _, rel = v.partition("-")
+        return [int(x) if x.isdigit() else 0 for x in ver.split(".")], int(rel or 0)
+    ka, kb = key(a), key(b)
+    return (ka > kb) - (ka < kb)
+
+
+def kernel_of(root):
     kernels = os.listdir(os.path.join(root, "lib/modules"))
     if len(kernels) != 1:
         sys.exit(f"expected one kernel in {root}, found {kernels}")
-    kernel = kernels[0]
+    return kernels[0]
 
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w") as db:
+
+def main():
+    """modules <modroot> <out>: move optional modules into packages
+    kernel <modroot> <out> <boot.img> <hook>: package linux-gts7xl, then write the db"""
+    mode, root, out = sys.argv[1:4]
+    os.makedirs(out, exist_ok=True)
+    if mode == "modules":
+        kernel = kernel_of(root)
         for name, desc, files in packages():
-            entry, desc_file = build(root, out, release, kernel, name, desc, files)
-            add_dir(db, entry + "/")
-            add(db, entry + "/desc", desc_file.encode())
-            print("packaged", entry)
-    with open(os.path.join(out, REPO + ".db"), "wb") as f:
-        f.write(gzip.compress(raw.getvalue()))
+            print("packaged", build(root, out, kernel, name, desc, files))
+    elif mode == "kernel":
+        kernel_of(root)
+        print("packaged", build_kernel(root, out, sys.argv[4], sys.argv[5]))
+        write_db(out)
+    else:
+        sys.exit(main.__doc__)
 
 
 main()

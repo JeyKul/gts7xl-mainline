@@ -1,7 +1,7 @@
-From e6c7eeb4c8b8f1a33b00049577422dd3aa49117f Mon Sep 17 00:00:00 2001
+From ee71515ed45c3b10426f1ef32a0cbbb35ff80cef Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sat, 7 Nov 2026 20:06:25 +0100
-Subject: [PATCH 59/59] drm/display: hdmi-audio: also prepare at hw_params
+Subject: [PATCH 059/100] drm/display: hdmi-audio: also prepare at hw_params
 
 ASoC prepares CPU DAIs before codecs. On sm8250 the qdsp6 AFE
 DisplayPort port is started in its prepare, before msm DP has enabled
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 6 insertions(+)
 
 diff --git a/drivers/gpu/drm/display/drm_hdmi_audio_helper.c b/drivers/gpu/drm/display/drm_hdmi_audio_helper.c
-index 7d78b02c1..9a5bbc220 100644
+index 7d78b02c1446..9a5bbc220cf1 100644
 --- a/drivers/gpu/drm/display/drm_hdmi_audio_helper.c
 +++ b/drivers/gpu/drm/display/drm_hdmi_audio_helper.c
 @@ -130,6 +130,12 @@ EXPORT_SYMBOL(drm_connector_hdmi_audio_plugged_notify);
@@ -33,5 +33,5 @@ index 7d78b02c1..9a5bbc220 100644
  	.audio_shutdown = drm_connector_hdmi_audio_shutdown,
  	.mute_stream = drm_connector_hdmi_audio_mute_stream,
 -- 
-2.56.0
+2.56.1
 

@@ -1,7 +1,7 @@
-From 180979a6ee8d89d3e86cdea02e2f66122c827514 Mon Sep 17 00:00:00 2001
+From 072f2dd8e99b9f0c6ec464a06e2bfa31b7a474bd Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sat, 7 Nov 2026 20:06:25 +0100
-Subject: [PATCH 58/59] arm64: dts: qcom: gts7xlwifi: DisplayPort audio
+Subject: [PATCH 058/100] arm64: dts: qcom: gts7xlwifi: DisplayPort audio
 
 MultiMedia3 (a third q6asm DAI) plays to DISPLAY_PORT_RX with msm DP as
 the codec.
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 30 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 46230d31a..eeb87364e 100644
+index 46230d31a387..eeb87364e14a 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -307,6 +307,14 @@ cpu {
@@ -67,5 +67,5 @@ index 46230d31a..eeb87364e 100644
  
  &q6afedai {
 -- 
-2.56.0
+2.56.1
 

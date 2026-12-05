@@ -1,7 +1,7 @@
-From 0bd130fa9e3498e8bbeeec834c510cd3721e025a Mon Sep 17 00:00:00 2001
+From c12bdfd1c0aed01e9c9c779d6f009c87a9c3d53d Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sat, 7 Nov 2026 19:54:11 +0100
-Subject: [PATCH 56/57] usb: typec: max77705: DisplayPort alt mode
+Subject: [PATCH 056/100] usb: typec: max77705: DisplayPort alt mode
 
 As sink and DFP the CCIC firmware waits for the AP's Discover Identity,
 then discovers SVIDs and modes itself and sends DP Status; the AP sends
@@ -23,7 +23,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 500 insertions(+), 6 deletions(-)
 
 diff --git a/drivers/usb/typec/Kconfig b/drivers/usb/typec/Kconfig
-index 814d4a97a..5ff38825f 100644
+index 814d4a97a80a..5ff38825fc6d 100644
 --- a/drivers/usb/typec/Kconfig
 +++ b/drivers/usb/typec/Kconfig
 @@ -84,6 +84,8 @@ config TYPEC_MAX77705
@@ -36,7 +36,7 @@ index 814d4a97a..5ff38825f 100644
  	help
  	  Say Y or M here if your system has the Maxim MAX77705 companion
 diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
-index b1fc74232..4d0eecf77 100644
+index b1fc742323b5..4d0eecf7793a 100644
 --- a/drivers/usb/typec/max77705_usbc.c
 +++ b/drivers/usb/typec/max77705_usbc.c
 @@ -18,8 +18,11 @@
@@ -721,5 +721,5 @@ index b1fc74232..4d0eecf77 100644
  
  err_put_role:
 -- 
-2.56.0
+2.56.1
 

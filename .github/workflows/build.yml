@@ -17,8 +17,11 @@ jobs:
       options: -v /home/jey/ci-cache:/cache
     timeout-minutes: 120
     env:
-      # Empty on purpose: otherwise the kernel release gets a + suffix
-      LOCALVERSION: ""
+      # One kernel release per CI build (7.3.0-gts7xl-<run>), so pacman can update the kernel
+      # and the modules of different builds never mix. Local builds keep 7.3.0-gts7xl.
+      LOCALVERSION: -${{ github.run_number }}
+      # The upstream tag linux-patches/ applies to
+      KERNEL_TAG: v7.4-rc5
       ARCH: arm64
       CROSS_COMPILE: aarch64-linux-gnu-
       CC: aarch64-linux-gnu-gcc
@@ -60,12 +63,12 @@ jobs:
         # Bionic binaries, linked against stubs: the tablet supplies the real Android libraries
         run: make -C gnss install DESTDIR="$PWD/rootfs/overlay"
 
-      - name: Fetch Linux v7.3 and apply patches
+      - name: Fetch Linux and apply patches
         run: |
           # One download of the tag, kept on the server
-          [ -d /cache/linux-v7.3.git ] || git clone --bare --depth 1 --branch v7.3 \
-            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git /cache/linux-v7.3.git
-          git clone --branch v7.3 /cache/linux-v7.3.git linux
+          [ -d "/cache/linux-$KERNEL_TAG.git" ] || git clone --bare --depth 1 --branch "$KERNEL_TAG" \
+            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git "/cache/linux-$KERNEL_TAG.git"
+          git clone --branch "$KERNEL_TAG" "/cache/linux-$KERNEL_TAG.git" linux
           cd linux
           git config user.name ci
           git config user.email ci@example.invalid
@@ -88,13 +91,14 @@ jobs:
           make O=build gts7xl_defconfig
           scripts/config --file build/.config --set-str INITRAMFS_SOURCE "$INITRAMFS"
           make O=build olddefconfig
-          test "$(make -s O=build kernelrelease)" = 7.3.0-gts7xl
+          # 7.4.0-rc5-gts7xl-<run>: what module-repo.py and stage2 turn into the package version
+          make -s O=build kernelrelease | grep -Ex "[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?-gts7xl$LOCALVERSION"
           # modules_install needs the full kernel; the second Image step only adds the installer
           make -s O=build -j"$(nproc)" Image modules qcom/sm8250-samsung-gts7xlwifi.dtb
           make -s O=build INSTALL_MOD_PATH="$PWD/../modroot" INSTALL_MOD_STRIP=1 modules_install
           ccache -s | grep -iE 'hits|misses' || true
           # Optional modules become pacman packages instead of part of the system
-          python3 ../tools/module-repo.py ../modroot ../module-repo "$GITHUB_RUN_ID"
+          python3 ../tools/module-repo.py modules ../modroot ../module-repo
           tar -C ../modroot -czf ../modules.tar.gz lib
           ../rootfs/stage1/assemble.sh build "$INITRAMFS" aarch64-linux-gnu-strip
           # The boot image only accepts the installer built with it
@@ -107,6 +111,8 @@ jobs:
           make -s O=build -j"$(nproc)" Image
 
       - name: Package
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p artifact
           gzip -9c linux/build/arch/arm64/boot/Image > kernel.gz
@@ -115,8 +121,14 @@ jobs:
           python3 mkbootimg-src/mkbootimg.py --header_version 1 --pagesize 2048 --base 0x10000000 \
             --kernel_offset 0x00008000 --ramdisk_offset 0x01000000 --tags_offset 0x00000100 \
             --kernel kernel-dtb --ramdisk rd -o artifact/boot.img
-          cp modules.tar.gz artifact/modules-7.3.0-gts7xl.tar.gz
-          (cd artifact && sha256sum boot.img modules-7.3.0-gts7xl.tar.gz > SHA256SUMS)
+          cp modules.tar.gz artifact/modules.tar.gz
+          # Galaxy Companion (S Pen remote, keyboard keys) lives in the same pacman repo:
+          # take its newest Arch package along, or the database below would drop it
+          gh release download -R JeyKul/galaxy-companion -p 'galaxy-companion-*.pkg.tar.gz' -D module-repo || true
+          # linux-gts7xl: the remaining modules plus this boot image; then the repo database
+          python3 tools/module-repo.py kernel modroot module-repo artifact/boot.img rootfs/linux-gts7xl.install
+          cp module-repo/linux-gts7xl-*.pkg.tar.gz artifact/
+          (cd artifact && sha256sum boot.img modules.tar.gz linux-gts7xl-*.pkg.tar.gz > SHA256SUMS)
 
       - name: Publish the RAM installer
         env:
@@ -185,7 +197,7 @@ jobs:
           else curl -fsSL -o "$T.new" http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz; fi
           [ -s "$T.new" ] && mv "$T.new" "$T"; rm -f "$T.new"
           PKG_CACHE=/cache/pacman rootfs/arch-install.sh "$T" \
-            artifact/modules-7.3.0-gts7xl.tar.gz "$PWD/rootfs.tar.gz"
+            "$(ls artifact/linux-gts7xl-*.pkg.tar.gz)" "$PWD/rootfs.tar.gz"
 
       - name: Package for TWRP and Odin
         run: rootfs/package.sh artifact/boot.img rootfs.tar.gz out

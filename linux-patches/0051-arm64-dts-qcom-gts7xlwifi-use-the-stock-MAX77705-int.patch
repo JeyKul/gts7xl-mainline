@@ -1,7 +1,7 @@
-From a716b55ac64978bb7113fa4d88b2208ea3fdbcc6 Mon Sep 17 00:00:00 2001
+From 818cd03506eef1eacff06c793f1352600c9bf891 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sat, 7 Nov 2026 13:25:04 +0100
-Subject: [PATCH 51/54] arm64: dts: qcom: gts7xlwifi: use the stock MAX77705
+Subject: [PATCH 051/100] arm64: dts: qcom: gts7xlwifi: use the stock MAX77705
  interrupt pin config
 
 The MAX77705 interrupt pin, PM8150L gpio11, was set to bias-disable with
@@ -18,7 +18,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 8b43d5cb7..015b894db 100644
+index 8b43d5cb75cf..015b894db39b 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -938,8 +938,8 @@ max77705_int_default: max77705-int-default-state {
@@ -33,5 +33,5 @@ index 8b43d5cb7..015b894db 100644
  };
  
 -- 
-2.56.0
+2.56.1
 

@@ -125,9 +125,11 @@ mkdir -p $A/usr/lib/firmware
 cp -a /gts7xl/firmware/. $A/usr/lib/firmware/
 chmod 755 $A/usr/local/sbin/* $A/usr/local/bin/* $A/usr/lib/systemd/system-sleep/*
 # The kernel as a package, so pacman updates it later (arch-setup.sh installs it).
-# CI kernels are 7.3.0-gts7xl-<run>, packaged as linux-gts7xl 7.3.0.<run>-1.
+# CI kernels are 7.4.0-gts7xl-<run> or 7.4.0-rc5-gts7xl-<run>, packaged as
+# linux-gts7xl 7.4.0.<run>-1 or 7.4.0rc5.<run>-1 (tools/module-repo.py version_of).
 K=$(uname -r)
 case "$K" in
+*-rc*-gts7xl-*) R=${K#*-}; KV="${K%%-*}${R%%-*}.${K##*-}-1" ;;
 *-gts7xl-*) KV="${K%%-*}.${K##*-}-1" ;;
 *) KV= ;;
 esac

@@ -1,15 +1,15 @@
-From daf76f4b2d724aa2aee7131bba5f409ee1b54593 Mon Sep 17 00:00:00 2001
+From c20bc95693d83f6f950824d320680abad8125d14 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sun, 1 Nov 2026 21:17:24 +0100
-Subject: [PATCH] Input: pm8941-pwrkey: don't report the press that wakes the
- system
+Subject: [PATCH 023/100] Input: pm8941-pwrkey: don't report the press that
+ wakes the system
 
 ---
  drivers/input/misc/pm8941-pwrkey.c | 14 ++++++++++++++
  1 file changed, 14 insertions(+)
 
 diff --git a/drivers/input/misc/pm8941-pwrkey.c b/drivers/input/misc/pm8941-pwrkey.c
-index 53249d2c0..de480a84c 100644
+index 34b4afbb1984..4491f49fac2a 100644
 --- a/drivers/input/misc/pm8941-pwrkey.c
 +++ b/drivers/input/misc/pm8941-pwrkey.c
 @@ -80,6 +80,8 @@ struct pm8941_pwrkey {
@@ -55,5 +55,5 @@ index 53249d2c0..de480a84c 100644
  }
  
 -- 
-2.56.0
+2.56.1
 

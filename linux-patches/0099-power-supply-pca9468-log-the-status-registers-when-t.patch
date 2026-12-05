@@ -1,0 +1,34 @@
+From d8e52f97d551b37bf36e4e50d22160a21004383f Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 19:45:40 +0100
+Subject: [PATCH 099/100] power: supply: pca9468: log the status registers when
+ the pump drops out
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/power/supply/pca9468_charger.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/supply/pca9468_charger.c b/drivers/power/supply/pca9468_charger.c
+index b96ad2c2b66e..31be4b397d2b 100644
+--- a/drivers/power/supply/pca9468_charger.c
++++ b/drivers/power/supply/pca9468_charger.c
+@@ -320,8 +320,14 @@ static void pca9468_run(struct pca9468 *pc)
+ 		dev_warn(pc->dev, "fault: STS_A %02x STS_B %02x\n", sts_a, sts_b);
+ 		return pca9468_stop(pc, "chip fault", true);
+ 	}
+-	if (!(sts_b & PCA9468_STS_B_ACTIVE))
++	if (!(sts_b & PCA9468_STS_B_ACTIVE)) {
++		/* STS_C/D carry the regulation loops: why it left active mode */
++		dev_warn(pc->dev, "not active: STS_A %02x STS_B %02x STS_C %02x STS_D %02x, ta %u uV %u uA, vin %d vbat %d\n",
++			 sts_a, sts_b, pca9468_rd(pc, PCA9468_REG_STS_B + 1),
++			 pca9468_rd(pc, PCA9468_REG_STS_B + 2), pc->ta_uv, pc->ta_ua,
++			 pc->vin_uv, pc->vbat_uv);
+ 		return pca9468_stop(pc, "charge pump not active", true);
++	}
+ 	if (pca9468_fg_int(pc, POWER_SUPPLY_PROP_CURRENT_NOW, &ibat) ||
+ 	    pca9468_fg_int(pc, POWER_SUPPLY_PROP_TEMP, &temp))
+ 		return pca9468_stop(pc, "fuel gauge unavailable", true);
+-- 
+2.56.1
+

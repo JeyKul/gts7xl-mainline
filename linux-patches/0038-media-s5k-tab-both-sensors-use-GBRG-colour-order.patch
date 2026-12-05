@@ -1,7 +1,7 @@
-From eddd4630d02dab33d102bf26df25d9644b397cb7 Mon Sep 17 00:00:00 2001
+From 4396d2289563969bb2f20e058c60ea87337b8e8c Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 21:30:29 +0100
-Subject: [PATCH] media: s5k-tab: both sensors use GBRG colour order
+Subject: [PATCH 038/100] media: s5k-tab: both sensors use GBRG colour order
 
 Checked against a reference photo on the front camera and a colour wheel on
 the ultrawide.
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 6 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/media/i2c/s5k-tab.c b/drivers/media/i2c/s5k-tab.c
-index 67d8d1895..4957527ff 100644
+index 67d8d1895ace..4957527ff827 100644
 --- a/drivers/media/i2c/s5k-tab.c
 +++ b/drivers/media/i2c/s5k-tab.c
 @@ -225,6 +225,7 @@ struct s5ktab_data {
@@ -69,5 +69,5 @@ index 67d8d1895..4957527ff 100644
  	fse->min_width = fse->max_width = s->data->width;
  	fse->min_height = fse->max_height = s->data->height;
 -- 
-2.56.0
+2.56.1
 

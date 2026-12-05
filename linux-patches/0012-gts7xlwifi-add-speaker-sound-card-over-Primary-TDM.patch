@@ -1,7 +1,7 @@
-From 05946ffa84bfc2f4055c5de5837f35c3bba3018a Mon Sep 17 00:00:00 2001
+From 1435a138916812d3ba5eab37ff183c542e432d89 Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sun, 1 Nov 2026 14:19:31 +0100
-Subject: [PATCH 12/15] gts7xlwifi: add speaker sound card over Primary TDM
+Subject: [PATCH 012/100] gts7xlwifi: add speaker sound card over Primary TDM
 
 Add a TDM path to the sm8250 machine driver with one slot per side.
 
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 130 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 620adaa62..4fa10cc02 100644
+index 620adaa620b3..4fa10cc02f75 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -4,6 +4,8 @@
@@ -112,7 +112,7 @@ index 620adaa62..4fa10cc02 100644
  		int-pins {
  			pins = "gpio31";
 diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
-index 76dc3a3f4..ae1264175 100644
+index d0015e5f5257..0d633031c897 100644
 --- a/sound/soc/qcom/sm8250.c
 +++ b/sound/soc/qcom/sm8250.c
 @@ -17,6 +17,9 @@
@@ -125,7 +125,7 @@ index 76dc3a3f4..ae1264175 100644
  
  struct sm8250_snd_data {
  	bool stream_prepared[AFE_PORT_MAX];
-@@ -68,6 +71,44 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+@@ -78,6 +81,44 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
  	channels->min = channels->max = 2;
  	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
  
@@ -170,7 +170,7 @@ index 76dc3a3f4..ae1264175 100644
  	return 0;
  }
  
-@@ -80,6 +121,19 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+@@ -90,6 +131,19 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
  	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
  
  	switch (cpu_dai->id) {
@@ -190,7 +190,7 @@ index 76dc3a3f4..ae1264175 100644
  	case PRIMARY_MI2S_RX:
  		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
  		snd_soc_dai_set_sysclk(cpu_dai,
-@@ -155,6 +209,7 @@ static int sm8250_snd_hw_free(struct snd_pcm_substream *substream)
+@@ -173,6 +227,7 @@ static int sm8250_snd_hw_free(struct snd_pcm_substream *substream)
  
  static const struct snd_soc_ops sm8250_be_ops = {
  	.startup = sm8250_snd_startup,
@@ -199,5 +199,5 @@ index 76dc3a3f4..ae1264175 100644
  	.hw_free = sm8250_snd_hw_free,
  	.prepare = sm8250_snd_prepare,
 -- 
-2.56.0
+2.56.1
 

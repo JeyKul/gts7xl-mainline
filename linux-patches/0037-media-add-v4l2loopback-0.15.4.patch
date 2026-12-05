@@ -1,7 +1,7 @@
-From e77bf254bf19538e8a4c541959791d2f28e6d87d Mon Sep 17 00:00:00 2001
+From 672fc06c952dea8f0adae961bc3874435061f19f Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 21:22:06 +0100
-Subject: [PATCH] media: add v4l2loopback 0.15.4
+Subject: [PATCH 037/100] media: add v4l2loopback 0.15.4
 
 Offers the libcamera cameras to applications that only know plain V4L2.
 From https://github.com/v4l2loopback/v4l2loopback, GPL-2.0-or-later.
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 drivers/media/v4l2-core/loopback/v4l2loopback_formats.h
 
 diff --git a/drivers/media/v4l2-core/Kconfig b/drivers/media/v4l2-core/Kconfig
-index d50ccac97..a7b3a857b 100644
+index d50ccac9733c..a7b3a857bcce 100644
 --- a/drivers/media/v4l2-core/Kconfig
 +++ b/drivers/media/v4l2-core/Kconfig
 @@ -86,3 +86,12 @@ config V4L2_CCI_I2C
@@ -38,7 +38,7 @@ index d50ccac97..a7b3a857b 100644
 +	  https://github.com/v4l2loopback/v4l2loopback version 0.15.4.
 +
 diff --git a/drivers/media/v4l2-core/Makefile b/drivers/media/v4l2-core/Makefile
-index 329f0eadc..99780817f 100644
+index 329f0eadce99..99780817fbb8 100644
 --- a/drivers/media/v4l2-core/Makefile
 +++ b/drivers/media/v4l2-core/Makefile
 @@ -27,6 +27,7 @@ videodev-$(CONFIG_VIDEO_V4L2_I2C) += v4l2-i2c.o
@@ -51,7 +51,7 @@ index 329f0eadc..99780817f 100644
  obj-$(CONFIG_V4L2_ISP) += v4l2-isp.o
 diff --git a/drivers/media/v4l2-core/loopback/Makefile b/drivers/media/v4l2-core/loopback/Makefile
 new file mode 100644
-index 000000000..f95c6863b
+index 000000000000..f95c6863b725
 --- /dev/null
 +++ b/drivers/media/v4l2-core/loopback/Makefile
 @@ -0,0 +1,2 @@
@@ -59,7 +59,7 @@ index 000000000..f95c6863b
 +obj-$(CONFIG_V4L2_LOOPBACK) += v4l2loopback.o
 diff --git a/drivers/media/v4l2-core/loopback/v4l2loopback.c b/drivers/media/v4l2-core/loopback/v4l2loopback.c
 new file mode 100644
-index 000000000..af9ec3e39
+index 000000000000..af9ec3e39e59
 --- /dev/null
 +++ b/drivers/media/v4l2-core/loopback/v4l2loopback.c
 @@ -0,0 +1,3375 @@
@@ -3440,7 +3440,7 @@ index 000000000..af9ec3e39
 +module_exit(v4l2loopback_cleanup_module);
 diff --git a/drivers/media/v4l2-core/loopback/v4l2loopback.h b/drivers/media/v4l2-core/loopback/v4l2loopback.h
 new file mode 100644
-index 000000000..0006385a3
+index 000000000000..0006385a3298
 --- /dev/null
 +++ b/drivers/media/v4l2-core/loopback/v4l2loopback.h
 @@ -0,0 +1,108 @@
@@ -3554,7 +3554,7 @@ index 000000000..0006385a3
 +#endif /* _V4L2LOOPBACK_H */
 diff --git a/drivers/media/v4l2-core/loopback/v4l2loopback_formats.h b/drivers/media/v4l2-core/loopback/v4l2loopback_formats.h
 new file mode 100644
-index 000000000..ac2f1cbc0
+index 000000000000..ac2f1cbc062c
 --- /dev/null
 +++ b/drivers/media/v4l2-core/loopback/v4l2loopback_formats.h
 @@ -0,0 +1,453 @@
@@ -4012,5 +4012,5 @@ index 000000000..ac2f1cbc0
 +#endif /* V4L2_PIX_FMT_HEVC */
 +};
 -- 
-2.56.0
+2.56.1
 

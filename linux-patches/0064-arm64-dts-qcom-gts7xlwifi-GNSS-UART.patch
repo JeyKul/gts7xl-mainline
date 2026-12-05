@@ -1,7 +1,7 @@
-From 54a3bf08c708c623caf440e7093cd19448744eaf Mon Sep 17 00:00:00 2001
+From 3bc3505ae112f94d2fe15d4ba14bf655a085d049 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sun, 8 Nov 2026 01:41:20 +0100
-Subject: [PATCH] arm64: dts: qcom: gts7xlwifi: GNSS UART
+Subject: [PATCH 064/100] arm64: dts: qcom: gts7xlwifi: GNSS UART
 
 The Broadcom BCM47531 GNSS chip sits on QUP SE3 (0x98c000) with RTS/CTS,
 pins from the stock device tree. Its power line (TLMM 91) is left to the
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 47 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 0c554459a..4e2ba2876 100644
+index 0c554459a32f..4e2ba2876d92 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -25,6 +25,7 @@ / {
@@ -85,5 +85,5 @@ index 0c554459a..4e2ba2876 100644
  		te-pins {
  			pins = "gpio66";
 -- 
-2.56.0
+2.56.1
 

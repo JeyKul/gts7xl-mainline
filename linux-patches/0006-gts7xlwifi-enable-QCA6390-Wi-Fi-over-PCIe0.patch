@@ -1,7 +1,7 @@
-From ea8da4bfc11747ec6151b9c55a4efbb9db94b8a7 Mon Sep 17 00:00:00 2001
+From 84d319ea66cda6cc4208ac72772773626e98fecc Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sun, 1 Nov 2026 12:54:36 +0100
-Subject: [PATCH 06/15] gts7xlwifi: enable QCA6390 Wi-Fi over PCIe0
+Subject: [PATCH 006/100] gts7xlwifi: enable QCA6390 Wi-Fi over PCIe0
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -9,7 +9,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 126 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index e2fc2230f..dcbf37665 100644
+index e2fc2230f0f6..dcbf37665432 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -29,6 +29,58 @@ battery: battery {
@@ -168,5 +168,5 @@ index e2fc2230f..dcbf37665 100644
  		int-pins {
  			pins = "gpio31";
 -- 
-2.56.0
+2.56.1
 

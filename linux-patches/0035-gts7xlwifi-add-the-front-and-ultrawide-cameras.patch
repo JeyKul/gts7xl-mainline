@@ -1,7 +1,7 @@
-From 81e3f9f22990d401a9483ffef0e0301770279609 Mon Sep 17 00:00:00 2001
+From 56fc6c8c918b49d6ebee76d99498de7c3c5a0fdf Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 21:04:22 +0100
-Subject: [PATCH] gts7xlwifi: add the front and ultrawide cameras
+Subject: [PATCH 035/100] gts7xlwifi: add the front and ultrawide cameras
 
 S5K4HA on CCI0 bus 1 and S5K5E9 on CCI1 bus 0, with a small driver using the
 register settings of the stock sensor modules. gpio42 powers the ultrawide, so
@@ -17,7 +17,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 drivers/media/i2c/s5k-tab.c
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 18ca12187..e381795d5 100644
+index 18ca1218795b..e381795d5fd5 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -117,6 +117,24 @@ cam_vio: cam-vio-regulator {
@@ -207,10 +207,10 @@ index 18ca12187..e381795d5 100644
  		mclk-pins {
  			pins = "gpio94";
 diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
-index 5c52007f9..d4bb62ed9 100644
+index 11c30252540e..7a6fe0529958 100644
 --- a/drivers/media/i2c/Kconfig
 +++ b/drivers/media/i2c/Kconfig
-@@ -794,6 +794,12 @@ config VIDEO_S5C73M3
+@@ -836,6 +836,12 @@ config VIDEO_S5C73M3
  	  This is a V4L2 sensor driver for Samsung S5C73M3
  	  8 Mpixel camera.
  
@@ -224,10 +224,10 @@ index 5c52007f9..d4bb62ed9 100644
  	tristate "Samsung S5K3M5 sensor support"
  	select V4L2_CCI_I2C
 diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
-index d04bd5724..e752a2766 100644
+index 59e31af457cd..dd7fddd9e891 100644
 --- a/drivers/media/i2c/Makefile
 +++ b/drivers/media/i2c/Makefile
-@@ -130,6 +130,7 @@ obj-$(CONFIG_VIDEO_RDACM21) += rdacm21.o
+@@ -134,6 +134,7 @@ obj-$(CONFIG_VIDEO_RDACM21) += rdacm21.o
  obj-$(CONFIG_VIDEO_RJ54N1) += rj54n1cb0c.o
  obj-$(CONFIG_VIDEO_S5C73M3) += s5c73m3/
  obj-$(CONFIG_VIDEO_S5K3M5) += s5k3m5.o
@@ -237,7 +237,7 @@ index d04bd5724..e752a2766 100644
  obj-$(CONFIG_VIDEO_S5KJN1) += s5kjn1.o
 diff --git a/drivers/media/i2c/s5k-tab.c b/drivers/media/i2c/s5k-tab.c
 new file mode 100644
-index 000000000..ed1f62a3d
+index 000000000000..ed1f62a3dd15
 --- /dev/null
 +++ b/drivers/media/i2c/s5k-tab.c
 @@ -0,0 +1,615 @@
@@ -857,5 +857,5 @@ index 000000000..ed1f62a3d
 +MODULE_DESCRIPTION("Samsung S5K4HA and S5K5E9 image sensor driver");
 +MODULE_LICENSE("GPL");
 -- 
-2.56.0
+2.56.1
 

@@ -1,7 +1,7 @@
-From 79dfaa06601c3a26892ebfc661a91f30c44768d2 Mon Sep 17 00:00:00 2001
+From a6fea4e2ddb83c8adde35aa5190712539789aa5c Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sun, 1 Nov 2026 13:23:30 +0100
-Subject: [PATCH 08/15] gts7xlwifi: fix Volume Up wiring, add emergency
+Subject: [PATCH 008/100] gts7xlwifi: fix Volume Up wiring, add emergency
  recovery key combo
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 drivers/input/misc/gts7xl-emergency.c
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 4820e9eda..83cdf8b72 100644
+index 4820e9eda8e3..83cdf8b72acb 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -278,7 +278,23 @@ fuel-gauge@36 {
@@ -42,7 +42,7 @@ index 4820e9eda..83cdf8b72 100644
  		pins = "gpio11";
  		function = "normal";
 diff --git a/drivers/input/misc/Kconfig b/drivers/input/misc/Kconfig
-index 169768e3d..af9880dbf 100644
+index 169768e3d5bb..af9880dbf73a 100644
 --- a/drivers/input/misc/Kconfig
 +++ b/drivers/input/misc/Kconfig
 @@ -201,6 +201,12 @@ config INPUT_PF1550_ONKEY
@@ -59,7 +59,7 @@ index 169768e3d..af9880dbf 100644
  	tristate "Qualcomm PM8941 power key support"
  	depends on MFD_SPMI_PMIC
 diff --git a/drivers/input/misc/Makefile b/drivers/input/misc/Makefile
-index 1339619f0..ce15fbb3e 100644
+index 1339619f0769..ce15fbb3e86c 100644
 --- a/drivers/input/misc/Makefile
 +++ b/drivers/input/misc/Makefile
 @@ -97,3 +97,4 @@ obj-$(CONFIG_INPUT_WM831X_ON)		+= wm831x-on.o
@@ -69,7 +69,7 @@ index 1339619f0..ce15fbb3e 100644
 +obj-$(CONFIG_INPUT_GTS7XL_EMERGENCY)	+= gts7xl-emergency.o
 diff --git a/drivers/input/misc/gts7xl-emergency.c b/drivers/input/misc/gts7xl-emergency.c
 new file mode 100644
-index 000000000..f549a4613
+index 000000000000..f549a4613982
 --- /dev/null
 +++ b/drivers/input/misc/gts7xl-emergency.c
 @@ -0,0 +1,147 @@
@@ -221,5 +221,5 @@ index 000000000..f549a4613
 +}
 +device_initcall(emergency_init);
 -- 
-2.56.0
+2.56.1
 

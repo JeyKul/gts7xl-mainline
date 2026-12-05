@@ -1,0 +1,114 @@
+From f5fce480f4ad75ee0ae98a09f52e0687a5671315 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 19:42:26 +0100
+Subject: [PATCH 098/100] power: supply: pca9468: constant voltage phase like
+ stock
+
+From 4.30 V the input target drops 100 mA a second while VBAT stays
+above it, down to the 500 mA top-off (stock input-itopoff); hard stop at
+4.33 V. Direct charging handed over at 85 % before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/power/supply/pca9468_charger.c | 36 ++++++++++++++++++++------
+ 1 file changed, 28 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/power/supply/pca9468_charger.c b/drivers/power/supply/pca9468_charger.c
+index 35d2bc2b8172..b96ad2c2b66e 100644
+--- a/drivers/power/supply/pca9468_charger.c
++++ b/drivers/power/supply/pca9468_charger.c
+@@ -13,6 +13,9 @@
+  * battery float voltage, charge current, VIN/VBAT overvoltage and die
+  * temperature regulation. Any fault, detach or limit puts it in standby and
+  * turns PPS off.
++ *
++ * From VBAT_CV the input target steps down while VBAT stays above it (stock's
++ * DC CV mode), down to the top-off current; then the MAX77705 finishes.
+  */
+ 
+ #include <linux/delay.h>
+@@ -50,7 +53,10 @@
+ /* Loop limits; the DT can lower the input current and TA voltage */
+ #define DC_VBAT_MIN_UV		3500000		/* Samsung PCA9468_DC_VBAT_MIN */
+ #define DC_VBAT_START_UV	4200000		/* start only below this */
+-#define DC_VBAT_STOP_UV		4300000		/* hand over to the MAX77705 */
++#define DC_VBAT_CV_UV		4300000		/* constant voltage: lower the current */
++#define DC_VBAT_MAX_UV		4330000		/* hard stop, below V_FLOAT */
++#define DC_TOPOFF_UA		500000		/* stock pca9468,input-itopoff */
++#define DC_CV_STEP_UA		100000
+ #define DC_VFLOAT_UV		4340000		/* battery VOLTAGE_MAX */
+ #define DC_TA_MIN_UV		8000000
+ #define DC_IIN_FLOOR_UA		1000000
+@@ -97,7 +103,8 @@ struct pca9468 {
+ 	unsigned long last_up;		/* jiffies of the last thermal raise */
+ 	unsigned int faults;
+ 	unsigned long retry_after;
+-	bool done;			/* reached VBAT_STOP since attach */
++	bool cv;			/* in the constant voltage phase */
++	bool done;			/* finished since attach */
+ 	const char *stop_reason;
+ 
+ 	/* last measurement, for the power supply */
+@@ -275,6 +282,7 @@ static void pca9468_start(struct pca9468 *pc)
+ 		return;
+ 
+ 	pc->target_ua = iin;
++	pc->cv = false;
+ 	pc->ta_uv = 0;
+ 	ret = pca9468_pps(pc, max(DC_TA_MIN_UV, 2 * pc->vbat_uv + 600000) / 20000 * 20000,
+ 			  iin / 50000 * 50000);
+@@ -319,9 +327,20 @@ static void pca9468_run(struct pca9468 *pc)
+ 		return pca9468_stop(pc, "fuel gauge unavailable", true);
+ 	if (temp >= DC_BATT_T_MAX || pc->die_c >= DC_DIE_T_MAX)
+ 		return pca9468_stop(pc, "temperature", true);
+-	if (pc->vbat_uv >= DC_VBAT_STOP_UV) {
++	if (pc->vbat_uv >= DC_VBAT_MAX_UV) {
+ 		pc->done = true;
+-		return pca9468_stop(pc, "done, constant voltage on the main charger", false);
++		return pca9468_stop(pc, "battery voltage limit", false);
++	}
++	if (pc->vbat_uv >= DC_VBAT_CV_UV && !pc->cv) {
++		pc->cv = true;
++		dev_info(pc->dev, "constant voltage at %d uV\n", pc->vbat_uv);
++	}
++	if (pc->cv && pc->vbat_uv > DC_VBAT_CV_UV) {
++		if (pc->target_ua <= DC_TOPOFF_UA + DC_CV_STEP_UA) {
++			pc->done = true;
++			return pca9468_stop(pc, "done, top-off on the main charger", false);
++		}
++		pc->target_ua -= DC_CV_STEP_UA;
+ 	}
+ 
+ 	/*
+@@ -336,11 +355,11 @@ static void pca9468_run(struct pca9468 *pc)
+ 
+ 	hot = pc->die_c > DC_DIE_T_THROTTLE || temp > DC_BATT_T_THROTTLE;
+ 	cool = pc->die_c < DC_DIE_T_THROTTLE - 5 && temp < DC_BATT_T_THROTTLE - 20;
+-	if (hot && pc->target_ua > DC_IIN_FLOOR_UA) {
++	if (hot && !pc->cv && pc->target_ua > DC_IIN_FLOOR_UA) {
+ 		pc->target_ua = max(DC_IIN_FLOOR_UA, pc->target_ua - 250000);
+ 		dev_info(pc->dev, "hot (batt %d.%d C, die %d C): target %u uA\n",
+ 			 temp / 10, temp % 10, pc->die_c, pc->target_ua);
+-	} else if (cool && pc->target_ua < iin_max &&
++	} else if (cool && !pc->cv && pc->target_ua < iin_max &&
+ 		   time_after(jiffies, pc->last_up + 30 * HZ)) {
+ 		pc->target_ua = min(iin_max, pc->target_ua + 250000);
+ 		pc->last_up = jiffies;
+@@ -510,11 +529,12 @@ static ssize_t state_show(struct device *dev, struct device_attribute *attr, cha
+ {
+ 	struct pca9468 *pc = power_supply_get_drvdata(to_power_supply(dev));
+ 	static const char * const names[] = { "idle", "preset", "running" };
++	const char *phase = pc->state == DC_RUN && pc->cv ? " (cv)" : "";
+ 	ssize_t n;
+ 
+ 	mutex_lock(&pc->lock);
+-	n = sysfs_emit(buf, "%s ta %u uV %u uA target %u uA faults %u%s%s\n",
+-		       names[pc->state], pc->ta_uv, pc->ta_ua, pc->target_ua, pc->faults,
++	n = sysfs_emit(buf, "%s%s ta %u uV %u uA target %u uA faults %u%s%s\n",
++		       names[pc->state], phase, pc->ta_uv, pc->ta_ua, pc->target_ua, pc->faults,
+ 		       pc->stop_reason ? " last stop: " : "",
+ 		       pc->stop_reason ?: "");
+ 	mutex_unlock(&pc->lock);
+-- 
+2.56.1
+

@@ -1,8 +1,8 @@
-From 3d44da78039364f26d719344a72d45dcc1fe464b Mon Sep 17 00:00:00 2001
+From 0c57700efabcbd7d7c138641efd3c308b1ae3804 Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sun, 1 Nov 2026 13:07:58 +0100
-Subject: [PATCH 07/15] gts7xlwifi: report the panel as a built-in DSI display
- for GNOME
+Subject: [PATCH 007/100] gts7xlwifi: report the panel as a built-in DSI
+ display for GNOME
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 16 insertions(+), 1 deletion(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index dcbf37665..4820e9eda 100644
+index dcbf37665432..4820e9eda8e3 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -152,11 +152,18 @@ wifi@0 {
@@ -34,10 +34,10 @@ index dcbf37665..4820e9eda 100644
  
  &dispcc {
 diff --git a/drivers/gpu/drm/sysfb/simpledrm.c b/drivers/gpu/drm/sysfb/simpledrm.c
-index 21ddf4502..ede987ed9 100644
+index deaeb7d1fd94..f40159be0a35 100644
 --- a/drivers/gpu/drm/sysfb/simpledrm.c
 +++ b/drivers/gpu/drm/sysfb/simpledrm.c
-@@ -864,8 +864,16 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
+@@ -862,8 +862,16 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
  	/* Connector */
  
  	connector = &sdev->connector;
@@ -56,5 +56,5 @@ index 21ddf4502..ede987ed9 100644
  		return ERR_PTR(ret);
  	drm_connector_helper_add(connector, &simpledrm_connector_helper_funcs);
 -- 
-2.56.0
+2.56.1
 

@@ -1,0 +1,160 @@
+From bba55184148c30317f20cc6b4be2d652bbf9300b Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 19:30:31 +0100
+Subject: [PATCH 097/100] Input: samsung-w90xx: pen charging state and
+ orientation from the garage
+
+GARAGE_STATUS (0xee) every 30 s while docked; the reply packet gives
+the charge state (full / charging / not) and which way the pen sits.
+pen_charging and pen_orientation as the Tab S9 Ultra driver names them,
+read by Galaxy Companion.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/input/touchscreen/samsung-w90xx.c | 74 ++++++++++++++++++++++-
+ 1 file changed, 71 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/input/touchscreen/samsung-w90xx.c b/drivers/input/touchscreen/samsung-w90xx.c
+index dab11c89f951..da34165d76c2 100644
+--- a/drivers/input/touchscreen/samsung-w90xx.c
++++ b/drivers/input/touchscreen/samsung-w90xx.c
+@@ -16,6 +16,8 @@
+ 
+ #define W90XX_COORD_LEN		(16 + 1)
+ #define W90XX_COORD_PACKET	1
++#define W90XX_REPLY_PACKET	0x0e
++#define W90XX_REPLY_GARAGE	0x06	/* answer to GARAGE_STATUS */
+ #define W90XX_CMD_START		0x31
+ #define W90XX_MAX_X		26750
+ #define W90XX_MAX_Y		16700
+@@ -35,7 +37,17 @@
+ #define W90XX_BLE_START		0xeb
+ #define W90XX_BLE_KEEP_ON	0xec
+ #define W90XX_BLE_KEEP_OFF	0xed
++#define W90XX_GARAGE_STATUS	0xee
+ #define W90XX_CHARGE_DELAY_MS	1000
++#define W90XX_STATUS_PERIOD_MS	30000
++
++/* Charge states in the garage reply; 10 is full */
++#define W90XX_CHG_OFF		0
++#define W90XX_CHG_FULL		10
++#define W90XX_CHG_OFF_KEEP_1	7
++#define W90XX_CHG_OFF_KEEP_2	9
++
++enum w90xx_pen_charge { PEN_CHARGE_UNKNOWN, PEN_CHARGING, PEN_CHARGE_FULL, PEN_NOT_CHARGING };
+ 
+ struct w90xx {
+ 	struct i2c_client *client;
+@@ -48,6 +60,8 @@ struct w90xx {
+ 	struct mutex cmd_lock;
+ 	bool docked;
+ 	u8 charge_stage;
++	u8 garage_direction;		/* 1 tip up, 2 tip down, 0 unknown */
++	enum w90xx_pen_charge charge;
+ };
+ 
+ static int w90xx_send(struct w90xx *pen, u8 cmd)
+@@ -93,12 +107,37 @@ static void w90xx_charge_work(struct work_struct *work)
+ 
+ 	if (pen->charge_stage == 1) {
+ 		ret = w90xx_send(pen, W90XX_BLE_KEEP_ON);
+-		if (!ret)
+-			pen->charge_stage = 2;
+-		else
++		if (ret) {
+ 			queue_delayed_work(system_dfl_wq, &pen->charge_work,
+ 					   msecs_to_jiffies(W90XX_CHARGE_DELAY_MS));
++			return;
++		}
++		pen->charge_stage = 2;
+ 	}
++
++	/* The answer arrives as a reply packet through the pen interrupt */
++	ret = w90xx_send(pen, W90XX_GARAGE_STATUS);
++	if (ret)
++		dev_dbg(dev, "could not query the garage: %d\n", ret);
++	queue_delayed_work(system_dfl_wq, &pen->charge_work,
++			   msecs_to_jiffies(W90XX_STATUS_PERIOD_MS));
++}
++
++static void w90xx_garage_reply(struct w90xx *pen, const u8 *d)
++{
++	u8 state = d[2] & 0x0f;
++
++	if (state == W90XX_CHG_FULL)
++		WRITE_ONCE(pen->charge, PEN_CHARGE_FULL);
++	else if (state == W90XX_CHG_OFF || state == W90XX_CHG_OFF_KEEP_1 ||
++		 state == W90XX_CHG_OFF_KEEP_2)
++		WRITE_ONCE(pen->charge, PEN_NOT_CHARGING);
++	else
++		WRITE_ONCE(pen->charge, PEN_CHARGING);
++	if (d[5] == 1 || d[5] == 2)
++		WRITE_ONCE(pen->garage_direction, d[5]);
++	sysfs_notify(&pen->client->dev.kobj, NULL, "pen_charging");
++	sysfs_notify(&pen->client->dev.kobj, NULL, "pen_orientation");
+ }
+ 
+ static void w90xx_update_docked(struct w90xx *pen)
+@@ -109,9 +148,13 @@ static void w90xx_update_docked(struct w90xx *pen)
+ 		return;
+ 	WRITE_ONCE(pen->docked, docked);
+ 	pen->charge_stage = 0;
++	WRITE_ONCE(pen->garage_direction, 0);
++	WRITE_ONCE(pen->charge, docked ? PEN_CHARGING : PEN_NOT_CHARGING);
+ 	input_report_switch(pen->input, SW_PEN_INSERTED, docked);
+ 	input_sync(pen->input);
+ 	sysfs_notify(&pen->client->dev.kobj, NULL, "pen_docked");
++	sysfs_notify(&pen->client->dev.kobj, NULL, "pen_charging");
++	sysfs_notify(&pen->client->dev.kobj, NULL, "pen_orientation");
+ 	dev_info(&pen->client->dev, "pen %s\n", docked ? "docked" : "undocked");
+ 	mod_delayed_work(system_dfl_wq, &pen->charge_work, 0);
+ }
+@@ -151,6 +194,10 @@ static irqreturn_t w90xx_irq(int irq, void *dev_id)
+ 		dev_info(&pen->client->dev, "pkt %*ph\n", 10, d);
+ 	pen->last_hdr = d[0];
+ 
++	if ((d[0] & 0x0f) == W90XX_REPLY_PACKET && d[1] == W90XX_REPLY_GARAGE) {
++		w90xx_garage_reply(pen, d);
++		return IRQ_HANDLED;
++	}
+ 	if ((d[0] & 0x0f) != W90XX_COORD_PACKET)
+ 		return IRQ_HANDLED;
+ 
+@@ -299,6 +346,25 @@ static ssize_t pen_docked_show(struct device *dev, struct device_attribute *attr
+ }
+ static DEVICE_ATTR_RO(pen_docked);
+ 
++static ssize_t pen_charging_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	static const char * const names[] = { "unknown", "charging", "full", "not-charging" };
++	struct w90xx *pen = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%s\n", names[READ_ONCE(pen->charge)]);
++}
++static DEVICE_ATTR_RO(pen_charging);
++
++/* Which way round the pen sits on the garage, from the garage reply */
++static ssize_t pen_orientation_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct w90xx *pen = dev_get_drvdata(dev);
++	u8 dir = READ_ONCE(pen->garage_direction);
++
++	return sysfs_emit(buf, "%s\n", dir == 1 ? "upside" : dir == 2 ? "downside" : "unknown");
++}
++static DEVICE_ATTR_RO(pen_orientation);
++
+ /*
+  * Samsung's "Reset S Pen": the docked pen forgets its BLE bond and advertises
+  * for a new host. Never automatic, since it destroys a valid bond.
+@@ -334,6 +400,8 @@ static DEVICE_ATTR_WO(pen_ble_reset);
+ static struct attribute *w90xx_attrs[] = {
+ 	&dev_attr_ble_charge.attr,
+ 	&dev_attr_pen_docked.attr,
++	&dev_attr_pen_charging.attr,
++	&dev_attr_pen_orientation.attr,
+ 	&dev_attr_pen_ble_reset.attr,
+ 	NULL
+ };
+-- 
+2.56.1
+

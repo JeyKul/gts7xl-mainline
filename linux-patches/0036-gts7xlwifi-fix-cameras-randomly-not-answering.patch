@@ -1,7 +1,7 @@
-From f27d7eb2ae1e61ad348e02ff63d2a5d8ef0efd6f Mon Sep 17 00:00:00 2001
+From 638c110645bc88f78bf2a53c692a5fbb1d31333d Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 21:10:51 +0100
-Subject: [PATCH] gts7xlwifi: fix cameras randomly not answering
+Subject: [PATCH 036/100] gts7xlwifi: fix cameras randomly not answering
 
 Keep the shared VIO rail on, give the analog rails time to discharge and wait
 longer after reset.
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index e381795d5..48dd4d4b2 100644
+index e381795d5fd5..48dd4d4b23d5 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -105,6 +105,7 @@ cam_rear_vana: cam-rear-vana-regulator {
@@ -51,7 +51,7 @@ index e381795d5..48dd4d4b2 100644
  	};
  
 diff --git a/drivers/media/i2c/s5k-tab.c b/drivers/media/i2c/s5k-tab.c
-index ed1f62a3d..67d8d1895 100644
+index ed1f62a3dd15..67d8d1895ace 100644
 --- a/drivers/media/i2c/s5k-tab.c
 +++ b/drivers/media/i2c/s5k-tab.c
 @@ -478,8 +478,9 @@ static int s5ktab_power_on(struct device *dev)
@@ -66,10 +66,10 @@ index ed1f62a3d..67d8d1895 100644
  }
  
 diff --git a/drivers/media/i2c/s5k3m5.c b/drivers/media/i2c/s5k3m5.c
-index 36ee4df47..203d7a3c5 100644
+index b1249276bbd6..13acd5b68fd6 100644
 --- a/drivers/media/i2c/s5k3m5.c
 +++ b/drivers/media/i2c/s5k3m5.c
-@@ -1095,8 +1095,9 @@ static int s5k3m5_power_on(struct device *dev)
+@@ -1097,8 +1097,9 @@ static int s5k3m5_power_on(struct device *dev)
  	if (ret)
  		goto disable_regulators;
  
@@ -81,5 +81,5 @@ index 36ee4df47..203d7a3c5 100644
  	return 0;
  
 -- 
-2.56.0
+2.56.1
 

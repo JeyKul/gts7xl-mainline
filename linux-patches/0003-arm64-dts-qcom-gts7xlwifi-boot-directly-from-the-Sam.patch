@@ -1,7 +1,7 @@
-From 2d7aec130c572ca8e08b32e8555dee9f2f2cf15f Mon Sep 17 00:00:00 2001
+From fcc88edace922377635a1ca19e7db49d2a14d4b4 Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sat, 31 Oct 2026 14:47:48 +0100
-Subject: [PATCH 03/15] arm64: dts: qcom: gts7xlwifi: boot directly from the
+Subject: [PATCH 003/100] arm64: dts: qcom: gts7xlwifi: boot directly from the
  Samsung bootloader
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 3 insertions(+), 3 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index c0730693e..747c5b1bb 100644
+index c0730693e89b..747c5b1bbb63 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -11,12 +11,12 @@
@@ -30,5 +30,5 @@ index c0730693e..747c5b1bb 100644
  	/* Stock limits are 4.38V and 3.15A; stay conservative during bring-up */
  	battery: battery {
 -- 
-2.56.0
+2.56.1
 

@@ -1,14 +1,14 @@
-From baf98c934696a9ba8df2a7b0134a716f948d6eac Mon Sep 17 00:00:00 2001
+From c213ef06917a23ffee127897ba701416ec79c612 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sun, 1 Nov 2026 21:30:05 +0100
-Subject: [PATCH] gts7xlwifi: link the fuel gauge to its charger
+Subject: [PATCH 025/100] gts7xlwifi: link the fuel gauge to its charger
 
 ---
  arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts | 1 +
  1 file changed, 1 insertion(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 93ebece43..0a10a2f6a 100644
+index 93ebece43efb..0a10a2f6aeb1 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -534,6 +534,7 @@ fuel-gauge@36 {
@@ -20,5 +20,5 @@ index 93ebece43..0a10a2f6a 100644
  };
  
 -- 
-2.56.0
+2.56.1
 

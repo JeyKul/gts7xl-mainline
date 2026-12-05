@@ -1,7 +1,7 @@
-From a65e2253e9bbae411fd4efb2bad57c74d732a9f3 Mon Sep 17 00:00:00 2001
+From 89ae4e7f85140fc07c8dd12d2280e83dc14e8259 Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sat, 31 Oct 2026 15:52:07 +0100
-Subject: [PATCH 05/15] gts7xlwifi: enable Adreno 650 with the r8q-arch zap
+Subject: [PATCH 005/100] gts7xlwifi: enable Adreno 650 with the r8q-arch zap
  patches
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 89 insertions(+), 19 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 9442a0957..e2fc2230f 100644
+index 9442a0957f2f..e2fc2230f0f6 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -60,6 +60,18 @@ reboot-mode {
@@ -44,7 +44,7 @@ index 9442a0957..e2fc2230f 100644
  
  	keyboard@2a {
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
-index 081e79ea4..e3ad393d3 100644
+index 3e4afaa5345f..c7fa0a2a479d 100644
 --- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
 +++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
 @@ -16,6 +16,16 @@
@@ -88,7 +88,7 @@ index 081e79ea4..e3ad393d3 100644
  	}
  
  out:
-@@ -2380,6 +2404,11 @@ a6xx_create_private_vm(struct msm_gpu *gpu, bool kernel_managed)
+@@ -2386,6 +2410,11 @@ a6xx_create_private_vm(struct msm_gpu *gpu, bool kernel_managed)
  {
  	struct msm_mmu *mmu;
  
@@ -101,7 +101,7 @@ index 081e79ea4..e3ad393d3 100644
  
  	if (IS_ERR(mmu))
 diff --git a/drivers/gpu/drm/msm/adreno/adreno_gpu.c b/drivers/gpu/drm/msm/adreno/adreno_gpu.c
-index 5832dc25d..66b00afdd 100644
+index 54f337475231..25a7ce55672b 100644
 --- a/drivers/gpu/drm/msm/adreno/adreno_gpu.c
 +++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.c
 @@ -28,6 +28,14 @@ module_param(address_space_size, ullong, 0600);
@@ -205,5 +205,5 @@ index 5832dc25d..66b00afdd 100644
  
  	release_firmware(fw);
 -- 
-2.56.0
+2.56.1
 

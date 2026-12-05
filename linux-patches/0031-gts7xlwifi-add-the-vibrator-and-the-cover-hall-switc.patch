@@ -1,7 +1,8 @@
-From 60625f3bda34028fd6588743e54915a5a67db977 Mon Sep 17 00:00:00 2001
+From bf9f76caa45baadfcb87a19b2d41e022ea75748c Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 19:11:45 +0100
-Subject: [PATCH] gts7xlwifi: add the vibrator and the cover hall switch
+Subject: [PATCH 031/100] gts7xlwifi: add the vibrator and the cover hall
+ switch
 
 Vibrator on L7C at the stock 2.856V through regulator-haptic. gpio157 as SW_LID;
 it does not react to the keyboard cover, so its polarity is from the stock tree only.
@@ -12,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 32 insertions(+), 1 deletion(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index e0507a2fb..b1b43c0fe 100644
+index e0507a2fb3d1..b1b43c0fee99 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -97,6 +97,13 @@ vdd_spen: spen-3v3-regulator {
@@ -77,5 +78,5 @@ index e0507a2fb..b1b43c0fe 100644
  		int-pins {
  			pins = "gpio31";
 -- 
-2.56.0
+2.56.1
 

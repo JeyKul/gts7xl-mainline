@@ -1,0 +1,86 @@
+# linux-gts7xl install hook (pacman .INSTALL). @KERNEL@ is filled in when packaging.
+#
+# Writes the package's boot image to the boot partition, only on a Tab S7+ and never
+# inside a chroot (image builds, the installer), keeping the image it replaces in
+# /boot/gts7xl/boot-prev.img as the way back (flash it from TWRP if a new kernel
+# doesn't boot). Also keeps the running kernel's modules until the next reboot.
+
+KERNEL=@KERNEL@
+IMG=/usr/lib/gts7xl/boot/boot-$KERNEL.img
+PART=/dev/disk/by-partlabel/boot
+SAVE=/boot/gts7xl
+
+write_boot() {
+	if [ -n "${GTS7XL_NO_BOOT_WRITE:-}" ] || systemd-detect-virt -q --chroot 2>/dev/null; then
+		echo ">>> linux-gts7xl: chroot or GTS7XL_NO_BOOT_WRITE, boot partition left alone"
+		return 0
+	fi
+	if ! tr -d '\0' < /proc/device-tree/compatible 2>/dev/null | grep -q 'samsung,gts7xlwifi'; then
+		echo ">>> linux-gts7xl: not a Galaxy Tab S7+, boot partition left alone"
+		return 0
+	fi
+	if [ ! -b "$PART" ] || [ "$(head -c 8 "$PART")" != "ANDROID!" ]; then
+		echo ">>> linux-gts7xl: ERROR: $PART missing or without an Android boot header, not touching it"
+		return 1
+	fi
+	psize=$(blockdev --getsize64 "$PART")
+	isize=$(stat -c %s "$IMG")
+	if [ "$isize" -ge "$psize" ]; then
+		echo ">>> linux-gts7xl: ERROR: image ($isize bytes) does not fit the boot partition ($psize)"
+		return 1
+	fi
+	want=$(sha256sum < "$IMG")
+	if [ "$(head -c "$isize" "$PART" | sha256sum)" = "$want" ]; then
+		echo ">>> linux-gts7xl: boot partition already holds this kernel"
+		return 0
+	fi
+	mkdir -p "$SAVE"
+	head -c "$psize" "$PART" > "$SAVE/boot-prev.img.new" && sync "$SAVE/boot-prev.img.new"
+	mv -f "$SAVE/boot-prev.img.new" "$SAVE/boot-prev.img"
+	dd if=/dev/zero of="$PART" bs=1M count=$((psize / 1048576)) conv=fsync status=none
+	dd if="$IMG" of="$PART" bs=1M conv=fsync status=none
+	if [ "$(head -c "$isize" "$PART" | sha256sum)" != "$want" ]; then
+		echo ">>> linux-gts7xl: ERROR: read-back mismatch, restoring the previous boot image"
+		dd if="$SAVE/boot-prev.img" of="$PART" bs=1M conv=fsync status=none
+		return 1
+	fi
+	echo ">>> linux-gts7xl: boot partition updated to $KERNEL (previous image in $SAVE/boot-prev.img)"
+	echo ">>> linux-gts7xl: reboot to use it"
+}
+
+# Module trees no package owns, except this kernel's and the running one's
+tidy_modules() {
+	running=$(uname -r)
+	for d in /usr/lib/modules/*/; do
+		k=$(basename "$d")
+		[ "$k" = "$KERNEL" ] || [ "$k" = "$running" ] && continue
+		pacman -Qqo "$d" >/dev/null 2>&1 || rm -rf "$d"
+	done
+}
+
+pre_upgrade() {
+	# pacman removes the old kernel's modules; the running kernel still needs them
+	running=$(uname -r)
+	[ "$running" != "$KERNEL" ] && [ -d "/usr/lib/modules/$running" ] &&
+		cp -a "/usr/lib/modules/$running" "/usr/lib/modules/.keep-$running"
+	return 0
+}
+
+post_install() {
+	depmod "$KERNEL"
+	tidy_modules
+	write_boot
+}
+
+post_upgrade() {
+	running=$(uname -r)
+	if [ -d "/usr/lib/modules/.keep-$running" ]; then
+		[ -d "/usr/lib/modules/$running" ] || mv "/usr/lib/modules/.keep-$running" "/usr/lib/modules/$running"
+		rm -rf "/usr/lib/modules/.keep-$running"
+	fi
+	post_install
+}
+
+post_remove() {
+	echo ">>> linux-gts7xl: removed; the boot partition still holds the last kernel"
+}

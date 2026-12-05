@@ -1,7 +1,7 @@
-From 011203e01e3077d447cfe100b044ef38d2c8bd62 Mon Sep 17 00:00:00 2001
+From 77f2c74e94d9f118a44a591b0cd04e69d2ac9e74 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sat, 7 Nov 2026 19:54:10 +0100
-Subject: [PATCH 55/57] usb: typec: mux: add Parade PS5169 redriver driver
+Subject: [PATCH 055/100] usb: typec: mux: add Parade PS5169 redriver driver
 
 The PS5169 is a USB-C 10 Gbps linear redriver and DP/USB3 crossbar.
 Register 0x40 selects USB3, DP+USB3 (2 lanes) or DP (4 lanes) per plug
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 drivers/usb/typec/mux/ps5169.c
 
 diff --git a/drivers/usb/typec/mux/Kconfig b/drivers/usb/typec/mux/Kconfig
-index 6dd8f961b..ed9172522 100644
+index 6dd8f961b593..ed9172522df2 100644
 --- a/drivers/usb/typec/mux/Kconfig
 +++ b/drivers/usb/typec/mux/Kconfig
 @@ -56,6 +56,16 @@ config TYPEC_MUX_NB7VPQ904M
@@ -42,7 +42,7 @@ index 6dd8f961b..ed9172522 100644
  	tristate "Parade PS883x Type-C retimer driver"
  	depends on I2C
 diff --git a/drivers/usb/typec/mux/Makefile b/drivers/usb/typec/mux/Makefile
-index b4f599eb5..c775bfa12 100644
+index b4f599eb5053..c775bfa12068 100644
 --- a/drivers/usb/typec/mux/Makefile
 +++ b/drivers/usb/typec/mux/Makefile
 @@ -6,6 +6,7 @@ obj-$(CONFIG_TYPEC_MUX_PI3USB30532)	+= pi3usb30532.o
@@ -55,7 +55,7 @@ index b4f599eb5..c775bfa12 100644
  obj-$(CONFIG_TYPEC_MUX_TUSB1046)	+= tusb1046.o
 diff --git a/drivers/usb/typec/mux/ps5169.c b/drivers/usb/typec/mux/ps5169.c
 new file mode 100644
-index 000000000..fbdd81b70
+index 000000000000..fbdd81b70993
 --- /dev/null
 +++ b/drivers/usb/typec/mux/ps5169.c
 @@ -0,0 +1,267 @@
@@ -327,5 +327,5 @@ index 000000000..fbdd81b70
 +MODULE_DESCRIPTION("Parade PS5169 USB-C redriver driver");
 +MODULE_LICENSE("GPL");
 -- 
-2.56.0
+2.56.1
 

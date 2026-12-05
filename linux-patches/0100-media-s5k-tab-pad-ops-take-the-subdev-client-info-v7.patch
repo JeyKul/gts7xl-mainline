@@ -1,0 +1,40 @@
+From 7c9f394d2777cb159a72e6fa331ee1329b8ae9ca Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 23:43:50 +0100
+Subject: [PATCH 100/100] media: s5k-tab: pad ops take the subdev client info
+ (v7.4)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/media/i2c/s5k-tab.c | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/media/i2c/s5k-tab.c b/drivers/media/i2c/s5k-tab.c
+index 19484f3e2a6a..5860732be4ad 100644
+--- a/drivers/media/i2c/s5k-tab.c
++++ b/drivers/media/i2c/s5k-tab.c
+@@ -513,8 +513,8 @@ static void s5ktab_fill_format(struct s5ktab *s, const struct s5ktab_mode *m,
+ 	fmt->xfer_func = V4L2_XFER_FUNC_NONE;
+ }
+ 
+-static int s5ktab_set_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
+-			  struct v4l2_subdev_format *fmt)
++static int s5ktab_set_fmt(struct v4l2_subdev *sd, const struct v4l2_subdev_client_info *ci,
++			  struct v4l2_subdev_state *state, struct v4l2_subdev_format *fmt)
+ {
+ 	struct s5ktab *s = to_s5ktab(sd);
+ 	const struct s5ktab_mode *m;
+@@ -571,8 +571,8 @@ static int s5ktab_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_sta
+ 	return 0;
+ }
+ 
+-static int s5ktab_get_selection(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
+-				struct v4l2_subdev_selection *sel)
++static int s5ktab_get_selection(struct v4l2_subdev *sd, const struct v4l2_subdev_client_info *ci,
++				struct v4l2_subdev_state *state, struct v4l2_subdev_selection *sel)
+ {
+ 	struct s5ktab *s = to_s5ktab(sd);
+ 
+-- 
+2.56.1
+

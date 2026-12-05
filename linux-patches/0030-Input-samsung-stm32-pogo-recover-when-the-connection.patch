@@ -1,8 +1,8 @@
-From 77fd7146815317c20590a2c04854b050b5c5a5bc Mon Sep 17 00:00:00 2001
+From ff1e9df2a194ad1a2a24f3a8ce256e57d94edc2d Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 18:58:15 +0100
-Subject: [PATCH] Input: samsung-stm32-pogo: recover when the connection line
- drops
+Subject: [PATCH 030/100] Input: samsung-stm32-pogo: recover when the
+ connection line drops
 
 Trackpad use drops the detect line about once a second, also on the stock kernel
 in TWRP. As stock, cut the power on a low level and restore it once the line is
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 89 insertions(+), 34 deletions(-)
 
 diff --git a/drivers/input/keyboard/samsung-stm32-pogo.c b/drivers/input/keyboard/samsung-stm32-pogo.c
-index 356a7049f..323d0fe23 100644
+index 356a7049f208..323d0fe23f6e 100644
 --- a/drivers/input/keyboard/samsung-stm32-pogo.c
 +++ b/drivers/input/keyboard/samsung-stm32-pogo.c
 @@ -34,8 +34,11 @@
@@ -292,5 +292,5 @@ index 356a7049f..323d0fe23 100644
  		return dev_err_probe(dev, PTR_ERR(boot), "failed to get boot gpio\n");
  
 -- 
-2.56.0
+2.56.1
 

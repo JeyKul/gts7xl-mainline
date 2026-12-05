@@ -1,7 +1,7 @@
-From a12dc1a2eb2e52771e77d95e68ff26e16cf9c280 Mon Sep 17 00:00:00 2001
+From dd0e7519f2c888dc00ce0ba27203b196b813e501 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sat, 7 Nov 2026 20:11:51 +0100
-Subject: [PATCH] arm64: dts: qcom: gts7xlwifi: microSD card slot
+Subject: [PATCH 060/100] arm64: dts: qcom: gts7xlwifi: microSD card slot
 
 sdhc_2 as on the Samsung DT: L9C 2.95-2.96 V for the card, L6C 1.8-2.96 V
 for I/O, card detect on gpio77 (active low, no pull), Samsung's drive
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 57 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index eeb87364e..4ecb28b18 100644
+index eeb87364e14a..4ecb28b18647 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -661,6 +661,22 @@ regulators-1 {
@@ -92,5 +92,5 @@ index eeb87364e..4ecb28b18 100644
  		te-pins {
  			pins = "gpio66";
 -- 
-2.56.0
+2.56.1
 

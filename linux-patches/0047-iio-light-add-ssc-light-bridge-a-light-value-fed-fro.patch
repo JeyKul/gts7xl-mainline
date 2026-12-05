@@ -1,7 +1,7 @@
-From 91c33b1d62c6a3589e2399b1abca59f4dcd8eed2 Mon Sep 17 00:00:00 2001
+From 56c640bb2d099467934151bfc66fa65c93ec26db Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Wed, 4 Nov 2026 20:23:52 +0100
-Subject: [PATCH 47/50] iio: light: add ssc-light-bridge, a light value fed
+Subject: [PATCH 047/100] iio: light: add ssc-light-bridge, a light value fed
  from userspace
 
 Light sensors behind the Qualcomm sensor DSP have no kernel driver.
@@ -17,7 +17,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 drivers/iio/light/ssc-light-bridge.c
 
 diff --git a/drivers/iio/light/Kconfig b/drivers/iio/light/Kconfig
-index f23bbce12..57c161034 100644
+index 462fff1ddef2..ba124904701f 100644
 --- a/drivers/iio/light/Kconfig
 +++ b/drivers/iio/light/Kconfig
 @@ -727,6 +727,16 @@ config VEML3328
@@ -38,7 +38,7 @@ index f23bbce12..57c161034 100644
  	tristate "VEML6030 and VEML6035 ambient light sensors"
  	select REGMAP_I2C
 diff --git a/drivers/iio/light/Makefile b/drivers/iio/light/Makefile
-index 64e354c49..690989dfa 100644
+index 6672ed01a819..c8f7e87c4fe6 100644
 --- a/drivers/iio/light/Makefile
 +++ b/drivers/iio/light/Makefile
 @@ -67,6 +67,7 @@ obj-$(CONFIG_VCNL4000)		+= vcnl4000.o
@@ -47,11 +47,11 @@ index 64e354c49..690989dfa 100644
  obj-$(CONFIG_VEML3328)		+= veml3328.o
 +obj-$(CONFIG_SSC_LIGHT_BRIDGE)	+= ssc-light-bridge.o
  obj-$(CONFIG_VEML6030)		+= veml6030.o
+ obj-$(CONFIG_VEML6031X00)	+= veml6031x00.o
  obj-$(CONFIG_VEML6040)		+= veml6040.o
- obj-$(CONFIG_VEML6046X00)	+= veml6046x00.o
 diff --git a/drivers/iio/light/ssc-light-bridge.c b/drivers/iio/light/ssc-light-bridge.c
 new file mode 100644
-index 000000000..465ba9035
+index 000000000000..465ba9035c01
 --- /dev/null
 +++ b/drivers/iio/light/ssc-light-bridge.c
 @@ -0,0 +1,107 @@
@@ -163,5 +163,5 @@ index 000000000..465ba9035
 +MODULE_DESCRIPTION("Ambient light value fed in from a userspace SSC client");
 +MODULE_LICENSE("GPL");
 -- 
-2.56.0
+2.56.1
 

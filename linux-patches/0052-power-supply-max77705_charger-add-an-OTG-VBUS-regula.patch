@@ -1,7 +1,7 @@
-From 3a35f64e0516ecce9276bd928cb398099fb0ae16 Mon Sep 17 00:00:00 2001
+From 7feccb253409928d857e6b6727bddd62a73cba9d Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sat, 7 Nov 2026 14:03:42 +0100
-Subject: [PATCH 52/54] power: supply: max77705_charger: add an OTG VBUS
+Subject: [PATCH 052/100] power: supply: max77705_charger: add an OTG VBUS
  regulator
 
 Add the OTG boost as a regulator, usb-otg-vbus. Enabling it ORs the boost
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 108 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
-index b89ef40df..38b77f037 100644
+index ee7dc5f2617a..8494e5adccb8 100644
 --- a/drivers/power/supply/Kconfig
 +++ b/drivers/power/supply/Kconfig
 @@ -638,7 +638,7 @@ config CHARGER_MAX77693
@@ -34,7 +34,7 @@ index b89ef40df..38b77f037 100644
  	  Say Y to enable support for the Maxim MAX77705 battery charger.
  
 diff --git a/drivers/power/supply/max77705_charger.c b/drivers/power/supply/max77705_charger.c
-index 63b0b4f0c..973a774a8 100644
+index ca9ad041f1ed..9989b4742fa0 100644
 --- a/drivers/power/supply/max77705_charger.c
 +++ b/drivers/power/supply/max77705_charger.c
 @@ -17,6 +17,7 @@
@@ -193,5 +193,5 @@ index 63b0b4f0c..973a774a8 100644
  module_i2c_driver(max77705_charger_driver);
  
 -- 
-2.56.0
+2.56.1
 

@@ -1,7 +1,7 @@
-From 2bef8bd63a5c6b8a10df260b64f7f7dd07135967 Mon Sep 17 00:00:00 2001
+From 36cc7c207b5b2e34da29a81c8f2243221b002b82 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 20:24:11 +0100
-Subject: [PATCH] gts7xlwifi: add the rear camera
+Subject: [PATCH 033/100] gts7xlwifi: add the rear camera
 
 s5k3m5 on CCI0 with its data lanes wired in reverse. Use the stock sensor mode:
 19.2MHz in, 691.2MHz link, 4128x3096, no phase detect output. Raise the camera
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 146 insertions(+), 135 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index b1b43c0fe..eeb94a28a 100644
+index b1b43c0fee99..eeb94a28a6e8 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -2,6 +2,7 @@
@@ -149,7 +149,7 @@ index b1b43c0fe..eeb94a28a 100644
  		pins = "gpio157";
  		function = "gpio";
 diff --git a/drivers/media/i2c/s5k3m5.c b/drivers/media/i2c/s5k3m5.c
-index c591b580d..36ee4df47 100644
+index eb08a386c0e1..b1249276bbd6 100644
 --- a/drivers/media/i2c/s5k3m5.c
 +++ b/drivers/media/i2c/s5k3m5.c
 @@ -14,8 +14,8 @@
@@ -364,7 +364,7 @@ index c591b580d..36ee4df47 100644
  		},
  	},
  };
-@@ -1236,7 +1145,7 @@ static int s5k3m5_probe(struct i2c_client *client)
+@@ -1238,7 +1147,7 @@ static int s5k3m5_probe(struct i2c_client *client)
  				     "failed to get MCLK clock\n");
  
  	freq = clk_get_rate(s5k3m5->mclk);
@@ -374,5 +374,5 @@ index c591b580d..36ee4df47 100644
  				     "MCLK clock frequency %lu is not supported\n",
  				     freq);
 -- 
-2.56.0
+2.56.1
 

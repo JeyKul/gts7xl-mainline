@@ -1,7 +1,7 @@
-From e0d3598421e9aa746cb33564a201565aa37d3b5a Mon Sep 17 00:00:00 2001
+From bbbbbd299c178910a29e0b5a381848d223bb117a Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sat, 31 Oct 2026 13:49:09 +0100
-Subject: [PATCH 01/15] arm64: dts: qcom: add Samsung Galaxy Tab S7+ Wi-Fi
+Subject: [PATCH 001/100] arm64: dts: qcom: add Samsung Galaxy Tab S7+ Wi-Fi
  bring-up
 
 Board file, pogo keyboard driver and charger support. The pin hogs and
@@ -15,16 +15,16 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  drivers/input/keyboard/Kconfig                |   8 +
  drivers/input/keyboard/Makefile               |   1 +
  drivers/input/keyboard/samsung-stm32-pogo.c   | 364 ++++++++++++++++++
- drivers/mfd/max77705.c                        |  11 +-
- 7 files changed, 695 insertions(+), 4 deletions(-)
+ drivers/mfd/max77705.c                        |   3 +
+ 7 files changed, 688 insertions(+), 3 deletions(-)
  create mode 100644 arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
  create mode 100644 drivers/input/keyboard/samsung-stm32-pogo.c
 
 diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
-index 1c86e7e98..92f3a645c 100644
+index 88230c4e00ea..04b42e389d0f 100644
 --- a/arch/arm64/boot/dts/qcom/Makefile
 +++ b/arch/arm64/boot/dts/qcom/Makefile
-@@ -364,6 +364,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-sony-xperia-kumano-bahamut.dtb
+@@ -410,6 +410,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-sony-xperia-kumano-bahamut.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-sony-xperia-kumano-griffin.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-hdk.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-mtp.dtb
@@ -34,7 +34,7 @@ index 1c86e7e98..92f3a645c 100644
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-sony-xperia-edo-pdx203.dtb
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 new file mode 100644
-index 000000000..b44951f7f
+index 000000000000..b44951f7faf9
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -0,0 +1,304 @@
@@ -343,10 +343,10 @@ index 000000000..b44951f7f
 +	};
 +};
 diff --git a/drivers/i2c/busses/i2c-qcom-geni.c b/drivers/i2c/busses/i2c-qcom-geni.c
-index c4c6202ff..176218e9b 100644
+index ef48ab3e8b94..7d72ae996f2c 100644
 --- a/drivers/i2c/busses/i2c-qcom-geni.c
 +++ b/drivers/i2c/busses/i2c-qcom-geni.c
-@@ -183,6 +183,10 @@ struct geni_i2c_clk_fld {
+@@ -188,6 +188,10 @@ struct geni_i2c_clk_fld {
   * clk_freq_out = t / t_cycle
   * source_clock = 19.2 MHz
   */
@@ -357,7 +357,7 @@ index c4c6202ff..176218e9b 100644
  static const struct geni_i2c_clk_fld geni_i2c_clk_map_19p2mhz[] = {
  	{ I2C_MAX_STANDARD_MODE_FREQ, 7, 10, 12, 26 },
  	{ I2C_MAX_FAST_MODE_FREQ, 2,  5, 11, 22 },
-@@ -525,7 +529,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
+@@ -530,7 +534,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
  	size_t len = msg->len;
  	struct i2c_msg *cur;
  
@@ -366,7 +366,7 @@ index c4c6202ff..176218e9b 100644
  	if (dma_buf)
  		geni_se_select_mode(se, GENI_SE_DMA);
  	else
-@@ -564,7 +568,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
+@@ -572,7 +576,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
  	size_t len = msg->len;
  	struct i2c_msg *cur;
  
@@ -375,7 +375,7 @@ index c4c6202ff..176218e9b 100644
  	if (dma_buf)
  		geni_se_select_mode(se, GENI_SE_DMA);
  	else
-@@ -1095,7 +1099,7 @@ static int geni_i2c_init(struct geni_i2c_dev *gi2c)
+@@ -1122,7 +1126,7 @@ static int geni_i2c_init(struct geni_i2c_dev *gi2c)
  		fifo_disable = false;
  		gi2c->no_dma = true;
  	} else {
@@ -385,7 +385,7 @@ index c4c6202ff..176218e9b 100644
  
  	if (fifo_disable) {
 diff --git a/drivers/input/keyboard/Kconfig b/drivers/input/keyboard/Kconfig
-index d8c64f333..01bdc6f66 100644
+index d8c64f333462..01bdc6f6625d 100644
 --- a/drivers/input/keyboard/Kconfig
 +++ b/drivers/input/keyboard/Kconfig
 @@ -194,6 +194,14 @@ config KEYBOARD_EP93XX
@@ -404,7 +404,7 @@ index d8c64f333..01bdc6f66 100644
  	tristate "GPIO Buttons"
  	depends on GPIOLIB || COMPILE_TEST
 diff --git a/drivers/input/keyboard/Makefile b/drivers/input/keyboard/Makefile
-index 60bb7baf8..eddb1a900 100644
+index 60bb7baf802f..eddb1a900df7 100644
 --- a/drivers/input/keyboard/Makefile
 +++ b/drivers/input/keyboard/Makefile
 @@ -71,3 +71,4 @@ obj-$(CONFIG_KEYBOARD_TEGRA)		+= tegra-kbc.o
@@ -414,7 +414,7 @@ index 60bb7baf8..eddb1a900 100644
 +obj-$(CONFIG_KEYBOARD_SAMSUNG_STM32_POGO)	+= samsung-stm32-pogo.o
 diff --git a/drivers/input/keyboard/samsung-stm32-pogo.c b/drivers/input/keyboard/samsung-stm32-pogo.c
 new file mode 100644
-index 000000000..9189b86e8
+index 000000000000..9189b86e822a
 --- /dev/null
 +++ b/drivers/input/keyboard/samsung-stm32-pogo.c
 @@ -0,0 +1,364 @@
@@ -783,21 +783,12 @@ index 000000000..9189b86e8
 +MODULE_DESCRIPTION("Samsung Book Cover pogo keyboard driver");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/mfd/max77705.c b/drivers/mfd/max77705.c
-index e98c76d6b..282e658fc 100644
+index 2113ce5c6259..99d874b0f847 100644
 --- a/drivers/mfd/max77705.c
 +++ b/drivers/mfd/max77705.c
-@@ -105,8 +105,17 @@ static int max77705_i2c_probe(struct i2c_client *i2c)
- 		return -ENODEV;
- 
+@@ -107,6 +107,9 @@ static int max77705_i2c_probe(struct i2c_client *i2c)
  	pmic_rev = pmic_rev_value & MAX77705_REVISION_MASK;
--	if (pmic_rev != MAX77705_PASS3)
-+	/*
-+	 * r8q (Galaxy S20 FE): this unit's MAX77705 reports PASS2 (rev 0x2),
-+	 * but mainline only whitelisted PASS3. The charger/fuel-gauge register
-+	 * layout is the same on PASS2 -- Samsung's downstream driver drives both
-+	 * -- so accept PASS2 as well and just note it.
-+	 */
-+	if (pmic_rev != MAX77705_PASS3 && pmic_rev != MAX77705_PASS2)
+ 	if (pmic_rev != MAX77705_PASS2 && pmic_rev != MAX77705_PASS3)
  		return dev_err_probe(dev, -ENODEV, "Rev.0x%x is not tested\n", pmic_rev);
 +	if (pmic_rev != MAX77705_PASS3)
 +		dev_info(dev, "accepting untested MAX77705 rev 0x%x (PASS%d)\n",
@@ -806,5 +797,5 @@ index e98c76d6b..282e658fc 100644
  	/* Active Discharge Enable */
  	regmap_update_bits(max77705->regmap, MAX77705_PMIC_REG_MAINCTRL1, 1, 1);
 -- 
-2.56.0
+2.56.1
 

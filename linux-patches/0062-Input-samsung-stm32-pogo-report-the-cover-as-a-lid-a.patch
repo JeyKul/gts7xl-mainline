@@ -1,7 +1,7 @@
-From 8df8af56a96ea43ccb0f0e993b484394c13be20f Mon Sep 17 00:00:00 2001
+From 649b7c52508dd2ba01f63d72b8dec3656efe0db6 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sun, 8 Nov 2026 01:17:11 +0100
-Subject: [PATCH 62/63] Input: samsung-stm32-pogo: report the cover as a lid
+Subject: [PATCH 062/100] Input: samsung-stm32-pogo: report the cover as a lid
  and wake on it
 
 The keyboard sends a hall event when its cover closes over the screen
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 56 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/input/keyboard/samsung-stm32-pogo.c b/drivers/input/keyboard/samsung-stm32-pogo.c
-index 3b9b03f14..fa42ccb5e 100644
+index 3b9b03f14051..fa42ccb5ec7d 100644
 --- a/drivers/input/keyboard/samsung-stm32-pogo.c
 +++ b/drivers/input/keyboard/samsung-stm32-pogo.c
 @@ -28,6 +28,14 @@
@@ -138,5 +138,5 @@ index 3b9b03f14..fa42ccb5e 100644
  	.probe = pogo_probe,
  };
 -- 
-2.56.0
+2.56.1
 

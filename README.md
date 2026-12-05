@@ -1,6 +1,6 @@
 # Galaxy Tab S7+ Wi-Fi (SM-T970, gts7xlwifi) mainline Linux
 
-Linux v7.3 and Arch Linux ARM on the Snapdragon 865 Tab S7+, booted directly from the Samsung bootloader (v1 boot image, gzip kernel, appended DTB).
+Linux v7.4 (rc5) and Arch Linux ARM on the Snapdragon 865 Tab S7+, booted directly from the Samsung bootloader (v1 boot image, gzip kernel, appended DTB).
 
 <p align="center"><a href="https://jeykul.github.io/gts7xl-mainline/"><img alt="progress" src="https://img.shields.io/badge/dynamic/json?url=https://jeykul.github.io/gts7xl-mainline/progress.json&query=%24.score&suffix=%25&label=progress&color=2ea043&style=for-the-badge"> <img alt="usability" src="https://img.shields.io/badge/dynamic/json?url=https://jeykul.github.io/gts7xl-mainline/progress.json&query=%24.usability&label=usability&color=d4a72c&style=for-the-badge"></a><br><b><a href="https://jeykul.github.io/gts7xl-mainline/">📊 Live progress page</a></b></p>
 
@@ -132,7 +132,7 @@ Press Power + Vol Up + Vol Down together, release all: reboots to recovery.
 
 ## Layout
 
-- `linux-patches/`: apply to Linux v7.3
+- `linux-patches/`: apply to Linux v7.4-rc5 (the v7.3 series is in git history)
 - `config/gts7xl_defconfig`: full kernel configuration
 - `.github/workflows/build.yml`: manual build of everything, published as a prerelease
 - `rootfs/`: Arch setup, tablet support files, the installer (`stage1`, `stage2`) and packaging

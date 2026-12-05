@@ -1,14 +1,14 @@
-From aa45fd518e644c0186069f13dc3f6064c74773f7 Mon Sep 17 00:00:00 2001
+From 8fa8280e5de2308fefb91f6c79a35c529ec928d1 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sun, 1 Nov 2026 23:58:49 +0100
-Subject: [PATCH] drm/panel: s6tuum3: prefer the 60Hz mode
+Subject: [PATCH 026/100] drm/panel: s6tuum3: prefer the 60Hz mode
 
 ---
  drivers/gpu/drm/panel/panel-samsung-s6tuum3.c | 5 +++--
  1 file changed, 3 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
-index bad54e7ab..95fd69444 100644
+index bad54e7ab69a..95fd6944474c 100644
 --- a/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 +++ b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 @@ -203,6 +203,7 @@ static int s6tuum3_unprepare(struct drm_panel *panel)
@@ -38,5 +38,5 @@ index bad54e7ab..95fd69444 100644
  };
  
 -- 
-2.56.0
+2.56.1
 

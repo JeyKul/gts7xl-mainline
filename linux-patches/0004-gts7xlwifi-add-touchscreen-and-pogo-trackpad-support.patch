@@ -1,7 +1,7 @@
-From 8bd11623a5eecf8388b0ab3b275b7146f4facce2 Mon Sep 17 00:00:00 2001
+From bce7aaba7d39666518d1ec6009d71c02da1fac23 Mon Sep 17 00:00:00 2001
 From: JeyKul <minkajey@gmail.com>
 Date: Sat, 31 Oct 2026 15:34:22 +0100
-Subject: [PATCH 04/15] gts7xlwifi: add touchscreen and pogo trackpad support
+Subject: [PATCH 004/100] gts7xlwifi: add touchscreen and pogo trackpad support
 
 Touch uses the FTS driver from r8q-arch on a per-bus FIFO path. The
 trackpad currently crashes the pogo MCU on first touch; frame logging is
@@ -19,7 +19,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 drivers/input/touchscreen/fts5cu56a.c
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 747c5b1bb..9442a0957 100644
+index 747c5b1bbb63..9442a0957f2f 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -77,6 +77,47 @@ &qupv3_id_0 {
@@ -109,10 +109,10 @@ index 747c5b1bb..9442a0957 100644
  		int-pins {
  			pins = "gpio31";
 diff --git a/drivers/i2c/busses/i2c-qcom-geni.c b/drivers/i2c/busses/i2c-qcom-geni.c
-index 176218e9b..5fa4227a8 100644
+index 7d72ae996f2c..0ac5e07f7624 100644
 --- a/drivers/i2c/busses/i2c-qcom-geni.c
 +++ b/drivers/i2c/busses/i2c-qcom-geni.c
-@@ -114,6 +114,7 @@ struct geni_i2c_gpi_multi_desc_xfer {
+@@ -119,6 +119,7 @@ struct geni_i2c_gpi_multi_desc_xfer {
  };
  
  struct geni_i2c_dev {
@@ -120,7 +120,7 @@ index 176218e9b..5fa4227a8 100644
  	struct geni_se se;
  	u32 tx_wm;
  	int irq;
-@@ -184,9 +185,6 @@ struct geni_i2c_clk_fld {
+@@ -189,9 +190,6 @@ struct geni_i2c_clk_fld {
   * source_clock = 19.2 MHz
   */
  
@@ -130,7 +130,7 @@ index 176218e9b..5fa4227a8 100644
  static const struct geni_i2c_clk_fld geni_i2c_clk_map_19p2mhz[] = {
  	{ I2C_MAX_STANDARD_MODE_FREQ, 7, 10, 12, 26 },
  	{ I2C_MAX_FAST_MODE_FREQ, 2,  5, 11, 22 },
-@@ -529,7 +527,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
+@@ -534,7 +532,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
  	size_t len = msg->len;
  	struct i2c_msg *cur;
  
@@ -139,7 +139,7 @@ index 176218e9b..5fa4227a8 100644
  	if (dma_buf)
  		geni_se_select_mode(se, GENI_SE_DMA);
  	else
-@@ -568,7 +566,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
+@@ -576,7 +574,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
  	size_t len = msg->len;
  	struct i2c_msg *cur;
  
@@ -148,7 +148,7 @@ index 176218e9b..5fa4227a8 100644
  	if (dma_buf)
  		geni_se_select_mode(se, GENI_SE_DMA);
  	else
-@@ -1099,7 +1097,8 @@ static int geni_i2c_init(struct geni_i2c_dev *gi2c)
+@@ -1126,7 +1124,8 @@ static int geni_i2c_init(struct geni_i2c_dev *gi2c)
  		fifo_disable = false;
  		gi2c->no_dma = true;
  	} else {
@@ -159,7 +159,7 @@ index 176218e9b..5fa4227a8 100644
  
  	if (fifo_disable) {
 diff --git a/drivers/input/keyboard/samsung-stm32-pogo.c b/drivers/input/keyboard/samsung-stm32-pogo.c
-index 9189b86e8..356a7049f 100644
+index 9189b86e822a..356a7049f208 100644
 --- a/drivers/input/keyboard/samsung-stm32-pogo.c
 +++ b/drivers/input/keyboard/samsung-stm32-pogo.c
 @@ -9,6 +9,7 @@
@@ -359,7 +359,7 @@ index 9189b86e8..356a7049f 100644
  					IRQF_ONESHOT | IRQF_NO_AUTOEN,
  					"pogo-keyboard", kbd);
 diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
-index 9b9ae8ac3..18debd544 100644
+index 9b9ae8ac3f7f..18debd544d33 100644
 --- a/drivers/input/touchscreen/Kconfig
 +++ b/drivers/input/touchscreen/Kconfig
 @@ -1240,6 +1240,13 @@ config TOUCHSCREEN_ST1232
@@ -377,7 +377,7 @@ index 9b9ae8ac3..18debd544 100644
  	tristate "STMicroelectronics STMFTS touchscreen"
  	depends on I2C
 diff --git a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makefile
-index bfd9de833..7912b1238 100644
+index bfd9de83389d..7912b12389dc 100644
 --- a/drivers/input/touchscreen/Makefile
 +++ b/drivers/input/touchscreen/Makefile
 @@ -81,6 +81,7 @@ obj-$(CONFIG_TOUCHSCREEN_S6SY761)	+= s6sy761.o
@@ -390,7 +390,7 @@ index bfd9de833..7912b1238 100644
  obj-$(CONFIG_TOUCHSCREEN_SUN4I)		+= sun4i-ts.o
 diff --git a/drivers/input/touchscreen/fts5cu56a.c b/drivers/input/touchscreen/fts5cu56a.c
 new file mode 100644
-index 000000000..5abbf3471
+index 000000000000..5abbf3471816
 --- /dev/null
 +++ b/drivers/input/touchscreen/fts5cu56a.c
 @@ -0,0 +1,317 @@
@@ -712,5 +712,5 @@ index 000000000..5abbf3471
 +MODULE_DESCRIPTION("STM FTS5CU56A (Samsung TSP) touchscreen driver");
 +MODULE_LICENSE("GPL");
 -- 
-2.56.0
+2.56.1
 

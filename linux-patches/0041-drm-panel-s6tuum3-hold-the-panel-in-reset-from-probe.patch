@@ -1,7 +1,8 @@
-From 11234eec2a45fb66439a5588afc710208aa4b789 Mon Sep 17 00:00:00 2001
+From 6c6a22d4380995f707ddac475b895712c77de7d1 Mon Sep 17 00:00:00 2001
 From: Claudius <claudiusthebot@gmail.com>
 Date: Wed, 4 Nov 2026 16:07:13 +0000
-Subject: [PATCH 41/41] drm/panel: s6tuum3: hold the panel in reset from probe
+Subject: [PATCH 041/100] drm/panel: s6tuum3: hold the panel in reset from
+ probe
 
 The green starts when msm resets MDSS, before the first prepare and before
 the DSI host accepts commands. Only the reset line can reach the panel in
@@ -13,7 +14,7 @@ clean_handoff=1 selects the DSI only path for comparison.
  1 file changed, 19 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
-index d00b68841..541a91001 100644
+index d00b68841f3c..541a91001c1c 100644
 --- a/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 +++ b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 @@ -26,11 +26,18 @@
@@ -63,5 +64,5 @@ index d00b68841..541a91001 100644
  
  	ctx->dsi = dsi;
 -- 
-2.43.0
+2.56.1
 

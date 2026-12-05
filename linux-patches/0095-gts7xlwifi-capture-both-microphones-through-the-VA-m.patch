@@ -1,0 +1,31 @@
+From 8c129959d373252c85553aae9585637e18aa649b Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 18:48:24 +0100
+Subject: [PATCH 095/100] gts7xlwifi: capture both microphones through the VA
+ macro
+
+The VA codec DMA link was limited to one channel for the sub mic alone.
+DEC0 and DEC1 now carry the main mic (DMIC1) and the sub mic (DMIC3).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sound/soc/qcom/sm8250.c | 3 ---
+ 1 file changed, 3 deletions(-)
+
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index 7eebddc79308..88d98adc4b95 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -83,9 +83,6 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 	channels->min = channels->max = 2;
+ 	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
+ 
+-	if (snd_soc_rtd_to_cpu(rtd, 0)->id == VA_CODEC_DMA_TX_0)
+-		channels->min = channels->max = 1;
+-
+ 	if (snd_soc_rtd_to_cpu(rtd, 0)->id == PRIMARY_TDM_RX_0) {
+ 		channels->min = channels->max = TDM_SLOTS;
+ 		snd_mask_none(fmt);
+-- 
+2.56.1
+

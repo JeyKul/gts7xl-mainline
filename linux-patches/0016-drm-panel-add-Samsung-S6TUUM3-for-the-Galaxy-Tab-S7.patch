@@ -1,7 +1,7 @@
-From 037da19d97c04aaa5cc80a75602d671d0bdc4685 Mon Sep 17 00:00:00 2001
+From fe0ee4715f2530ccccacd3250b06b9dfb8471c10 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sun, 1 Nov 2026 20:29:17 +0100
-Subject: [PATCH 16/19] drm/panel: add Samsung S6TUUM3 for the Galaxy Tab S7+
+Subject: [PATCH 016/100] drm/panel: add Samsung S6TUUM3 for the Galaxy Tab S7+
 
 ---
  drivers/gpu/drm/panel/Kconfig                 |   9 +
@@ -11,10 +11,10 @@ Subject: [PATCH 16/19] drm/panel: add Samsung S6TUUM3 for the Galaxy Tab S7+
  create mode 100644 drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index cbdf7b8f7..d68491756 100644
+index 7a520b4d60fe..90a72674f1d2 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -962,6 +962,15 @@ config DRM_PANEL_SAMSUNG_LTL106HL02
+@@ -1014,6 +1014,15 @@ config DRM_PANEL_SAMSUNG_LTL106HL02
  	  To compile this driver as a module, choose M here: the module
  	  will be called panel-samsung-ltl106hl02.
  
@@ -31,17 +31,17 @@ index cbdf7b8f7..d68491756 100644
  	tristate "Samsung S6E3FA7 panel driver"
  	depends on OF
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index 3b523cf37..19c9e6a80 100644
+index da5175909d54..a52f43f1aeb9 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -137,3 +137,4 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_VTDR6130) += panel-visionox-vtdr6130.o
+@@ -141,3 +141,4 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_VTDR6130) += panel-visionox-vtdr6130.o
  obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
  obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
  obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
 +obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6TUUM3) += panel-samsung-s6tuum3.o
 diff --git a/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 new file mode 100644
-index 000000000..884204409
+index 000000000000..884204409511
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 @@ -0,0 +1,325 @@
@@ -371,5 +371,5 @@ index 000000000..884204409
 +MODULE_DESCRIPTION("Samsung S6TUUM3 panel driver");
 +MODULE_LICENSE("GPL");
 -- 
-2.56.0
+2.56.1
 

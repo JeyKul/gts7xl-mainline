@@ -1,0 +1,92 @@
+From 39b88a8840d57e81411331de2311991c6faa3e85 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 01:15:53 +0100
+Subject: [PATCH 092/100] Input: samsung-stm32-pogo: diagnostics attribute with
+ the cover's model ID
+
+The MCU's short attach frame carries the keyboard's model ID in its third
+byte, as in Samsung's driver; keep it (cleared on detach) and report it with
+the attach and pogo-detect state in a "diagnostics" attribute using the Tab
+S9 Ultra port's keys, so Galaxy Companion can tell a cover is there and which
+one. The Galaxy Tab S7+ Book Cover Keyboard (EF-DT970) reports 0x01.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/input/keyboard/samsung-stm32-pogo.c | 35 ++++++++++++++++++++-
+ 1 file changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/input/keyboard/samsung-stm32-pogo.c b/drivers/input/keyboard/samsung-stm32-pogo.c
+index fa42ccb5ec7d..6dcf2d1397c7 100644
+--- a/drivers/input/keyboard/samsung-stm32-pogo.c
++++ b/drivers/input/keyboard/samsung-stm32-pogo.c
+@@ -77,6 +77,8 @@ struct pogo_kbd {
+ 	unsigned int rows;
+ 	unsigned int cols;
+ 	bool connected;
++	/* model ID from the MCU's attach frame, 0 until one arrives */
++	u8 model;
+ 	unsigned short keycodes[8 << POGO_ROW_SHIFT];
+ };
+ 
+@@ -291,8 +293,15 @@ static irqreturn_t pogo_irq(int irq, void *dev_id)
+ 	}
+ 
+ 	size = get_unaligned_le16(hdr);
+-	/* The MCU sends an empty frame after it (re)starts */
++	/*
++	 * The MCU sends an empty frame after it (re)starts; as in Samsung's
++	 * driver, its third byte is the keyboard's model ID.
++	 */
+ 	if (size <= POGO_HDR_SIZE || size - POGO_HDR_SIZE > sizeof(data)) {
++		if (hdr[2] && hdr[2] != 0xff && hdr[2] != kbd->model) {
++			kbd->model = hdr[2];
++			dev_info(&client->dev, "keyboard model %#04x\n", kbd->model);
++		}
+ 		mutex_unlock(&kbd->i2c_lock);
+ 		pogo_check_ic_work(&kbd->check_ic_work.work);
+ 		return IRQ_HANDLED;
+@@ -373,6 +382,8 @@ static void pogo_set_connected(struct pogo_kbd *kbd, bool connected)
+ 
+ 	if (connected != kbd->connected)
+ 		dev_info(&kbd->client->dev, "keyboard %s\n", connected ? "attached" : "detached");
++	if (!connected)
++		kbd->model = 0;
+ 	kbd->connected = connected;
+ }
+ 
+@@ -574,10 +585,32 @@ static const struct of_device_id pogo_of_match[] = {
+ };
+ MODULE_DEVICE_TABLE(of, pogo_of_match);
+ 
++/*
++ * Same keys as the Tab S9 Ultra port's pogo driver, so Galaxy Companion can
++ * tell a cover is there and which one: attached (keyboard powered and
++ * running), model (the MCU's model ID), connected (the pogo detect pin).
++ */
++static ssize_t diagnostics_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct pogo_kbd *kbd = i2c_get_clientdata(to_i2c_client(dev));
++
++	return sysfs_emit(buf, "driver_revision=1 attached=%u model=%#04x connected=%d\n",
++			  kbd->connected && READ_ONCE(kbd->powered), kbd->model,
++			  gpiod_get_value_cansleep(kbd->conn));
++}
++static DEVICE_ATTR_RO(diagnostics);
++
++static struct attribute *pogo_attrs[] = {
++	&dev_attr_diagnostics.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(pogo);
++
+ static struct i2c_driver pogo_driver = {
+ 	.driver = {
+ 		.name = "samsung-stm32-pogo",
+ 		.of_match_table = pogo_of_match,
++		.dev_groups = pogo_groups,
+ 		.pm = pm_sleep_ptr(&pogo_pm_ops),
+ 	},
+ 	.probe = pogo_probe,
+-- 
+2.56.1
+

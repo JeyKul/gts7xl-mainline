@@ -1,7 +1,8 @@
-From a9a34019e7f7e691dd2f1813f60f21e7c61bc680 Mon Sep 17 00:00:00 2001
+From 6728fd46c4daab1491a9be2b144279a1017cf157 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 00:57:06 +0100
-Subject: [PATCH] gts7xlwifi: add the sub microphone through the VA macro
+Subject: [PATCH 029/100] gts7xlwifi: add the sub microphone through the VA
+ macro
 
 DMIC3 on the second DMIC pair, powered from L5C, captured through MultiMedia2. Data pins need input-enable as on stock.
 
@@ -12,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 92 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 90870c77e..e0507a2fb 100644
+index 90870c77ec22..e0507a2fb3d1 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -243,6 +243,30 @@ cpu {
@@ -118,10 +119,10 @@ index 90870c77e..e0507a2fb 100644
  				regulator-name = "vreg_s8c_1p35";
  				regulator-min-microvolt = <1350000>;
 diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
-index dd94d7b11..cd932c191 100644
+index 37b0c52c606c..7eebddc79308 100644
 --- a/sound/soc/qcom/sm8250.c
 +++ b/sound/soc/qcom/sm8250.c
-@@ -73,6 +73,9 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+@@ -83,6 +83,9 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
  	channels->min = channels->max = 2;
  	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
  
@@ -131,7 +132,7 @@ index dd94d7b11..cd932c191 100644
  	if (snd_soc_rtd_to_cpu(rtd, 0)->id == PRIMARY_TDM_RX_0) {
  		channels->min = channels->max = TDM_SLOTS;
  		snd_mask_none(fmt);
-@@ -92,6 +95,18 @@ static int sm8250_snd_hw_params(struct snd_pcm_substream *substream,
+@@ -102,6 +105,18 @@ static int sm8250_snd_hw_params(struct snd_pcm_substream *substream,
  	struct snd_soc_dai *dai;
  	int i, ret;
  
@@ -151,5 +152,5 @@ index dd94d7b11..cd932c191 100644
  		return 0;
  
 -- 
-2.56.0
+2.56.1
 

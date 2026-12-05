@@ -1,8 +1,8 @@
-From 386c42e4a04e9e1cf56a717729baaca4b69a9c58 Mon Sep 17 00:00:00 2001
+From 56beb77bbe95fe5489ec95c1c59c5d0a54ab8132 Mon Sep 17 00:00:00 2001
 From: Claudius <claudiusthebot@gmail.com>
 Date: Wed, 4 Nov 2026 16:07:13 +0000
-Subject: [PATCH 40/41] drm/panel: s6tuum3: turn the panel off before the first
- reset
+Subject: [PATCH 040/100] drm/panel: s6tuum3: turn the panel off before the
+ first reset
 
 The bootloader leaves the panel on. Send display off and sleep in on the
 first prepare, then reset, with stock's 100ms wait. Wait for the TCON as
@@ -15,7 +15,7 @@ clean_handoff=0 restores the old behaviour for comparison.
  1 file changed, 55 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
-index 95fd69444..d00b68841 100644
+index 95fd6944474c..d00b68841f3c 100644
 --- a/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 +++ b/drivers/gpu/drm/panel/panel-samsung-s6tuum3.c
 @@ -24,6 +24,14 @@
@@ -111,5 +111,5 @@ index 95fd69444..d00b68841 100644
  	/* Exactly the stock on sequence: no sleep out or tear on */
  	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 -- 
-2.43.0
+2.56.1
 

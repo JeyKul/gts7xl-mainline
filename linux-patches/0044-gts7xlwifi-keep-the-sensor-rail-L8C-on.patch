@@ -1,7 +1,7 @@
-From f7f529284db2e5dac0da5d61a21beed8c2602c0e Mon Sep 17 00:00:00 2001
+From 9ac0640d3942c39404825be7d4ced5e3543d19a9 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Wed, 4 Nov 2026 18:54:11 +0100
-Subject: [PATCH 44/44] gts7xlwifi: keep the sensor rail L8C on
+Subject: [PATCH 044/100] gts7xlwifi: keep the sensor rail L8C on
 
 Stock's SSC node switches pm8150a_l8 (1.8 V) on as sensor_vdd. Without it
 the SLPI watchdog fires on the sensor probe.
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 9 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
-index 38441fecd..fd3f3fbba 100644
+index 38441fecd043..fd3f3fbbacc5 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
 @@ -629,6 +629,15 @@ regulators-1 {
@@ -32,5 +32,5 @@ index 38441fecd..fd3f3fbba 100644
  		vreg_l7c_2p856: ldo7 {
  			regulator-name = "vreg_l7c_2p856";
 -- 
-2.56.0
+2.56.1
 

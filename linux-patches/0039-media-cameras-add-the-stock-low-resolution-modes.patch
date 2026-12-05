@@ -1,7 +1,7 @@
-From 7be7e05266ea07f52b54f7c445b771cffa436f79 Mon Sep 17 00:00:00 2001
+From 4247b02f93264a893ca0672b529735f0869d551b Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Mon, 2 Nov 2026 21:38:36 +0100
-Subject: [PATCH] media: cameras: add the stock low resolution modes
+Subject: [PATCH 039/100] media: cameras: add the stock low resolution modes
 
 libcamera's software ISP crops instead of scaling, so small streams from a full
 size mode looked zoomed in. Keep the new modes at 30 fps for full exposure.
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 240 insertions(+), 28 deletions(-)
 
 diff --git a/drivers/media/i2c/s5k-tab.c b/drivers/media/i2c/s5k-tab.c
-index 4957527ff..0014b7d42 100644
+index 4957527ff827..0014b7d42466 100644
 --- a/drivers/media/i2c/s5k-tab.c
 +++ b/drivers/media/i2c/s5k-tab.c
 @@ -219,36 +219,162 @@ static const struct cci_reg_sequence s5k5e9_mode[] = {
@@ -351,7 +351,7 @@ index 4957527ff..0014b7d42 100644
  
  	s->regmap = devm_cci_regmap_init_i2c(client, 16);
 diff --git a/drivers/media/i2c/s5k3m5.c b/drivers/media/i2c/s5k3m5.c
-index 203d7a3c5..b1a733c39 100644
+index 13acd5b68fd6..df4a781895bd 100644
 --- a/drivers/media/i2c/s5k3m5.c
 +++ b/drivers/media/i2c/s5k3m5.c
 @@ -610,6 +610,50 @@ static const struct cci_reg_sequence s5k3m5_4128x3096_30fps_mode[] = {
@@ -424,5 +424,5 @@ index 203d7a3c5..b1a733c39 100644
  
  static int s5k3m5_set_ctrl(struct v4l2_ctrl *ctrl)
 -- 
-2.56.0
+2.56.1
 
