@@ -1,0 +1,124 @@
+From 4c7ce11489998debb3b27696b385b6be50f51183 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 00:06:03 +0100
+Subject: [PATCH] power: supply: pca9468: constant voltage by lowering the PPS
+ voltage
+
+Stepping the PPS current limit down in CV did nothing until it fell
+below the real input current; then the source went into current limit
+and the charge pump out of active mode (STS_C 04 STS_D 78 at 2.15 A).
+Lower the TA voltage instead, as stock does, and end at the top-off
+current. A cv_uv parameter lowers the CV point for testing.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/power/supply/pca9468_charger.c | 52 ++++++++++++++++++++------
+ 1 file changed, 40 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/power/supply/pca9468_charger.c b/drivers/power/supply/pca9468_charger.c
+index 31be4b397d2b..c06671c898a5 100644
+--- a/drivers/power/supply/pca9468_charger.c
++++ b/drivers/power/supply/pca9468_charger.c
+@@ -14,7 +14,7 @@
+  * temperature regulation. Any fault, detach or limit puts it in standby and
+  * turns PPS off.
+  *
+- * From VBAT_CV the input target steps down while VBAT stays above it (stock's
++ * From VBAT_CV the TA voltage steps down while VBAT stays above it (stock's
+  * DC CV mode), down to the top-off current; then the MAX77705 finishes.
+  */
+ 
+@@ -56,7 +56,8 @@
+ #define DC_VBAT_CV_UV		4300000		/* constant voltage: lower the current */
+ #define DC_VBAT_MAX_UV		4330000		/* hard stop, below V_FLOAT */
+ #define DC_TOPOFF_UA		500000		/* stock pca9468,input-itopoff */
+-#define DC_CV_STEP_UA		100000
++#define DC_CV_TA_STEP_UV	40000		/* two PPS steps */
++#define DC_CV_HYST_UV		15000
+ #define DC_VFLOAT_UV		4340000		/* battery VOLTAGE_MAX */
+ #define DC_TA_MIN_UV		8000000
+ #define DC_IIN_FLOOR_UA		1000000
+@@ -68,6 +69,11 @@
+ #define DC_DIE_T_MAX		110
+ #define DC_EFFICIENCY_PCT	95
+ #define DC_MAX_FAULTS		3
++
++/* Testing: start constant voltage earlier; never above DC_VBAT_CV_UV */
++static unsigned int cv_uv = DC_VBAT_CV_UV;
++module_param(cv_uv, uint, 0644);
++MODULE_PARM_DESC(cv_uv, "constant voltage start in uV (lowering only)");
+ #define DC_RETRY_MS		60000
+ #define DC_PERIOD_MS		1000
+ #define DC_PRESET_MS		1000
+@@ -305,7 +311,7 @@ static void pca9468_run(struct pca9468 *pc)
+ {
+ 	unsigned int ta_max = min(pc->ta_max_uv, pc->apdo.max_mv * 1000);
+ 	unsigned int iin_max = min(pc->iin_max_ua, pc->apdo.max_ma * 1000);
+-	int sts_a, sts_b, ibat = 0, temp = 0, iin, want, ret;
++	int sts_a, sts_b, ibat = 0, temp = 0, iin, want, vcv, ret;
+ 	bool hot, cool;
+ 
+ 	if (!max77705_usbc_pps_active(pc->usbc))
+@@ -333,21 +339,15 @@ static void pca9468_run(struct pca9468 *pc)
+ 		return pca9468_stop(pc, "fuel gauge unavailable", true);
+ 	if (temp >= DC_BATT_T_MAX || pc->die_c >= DC_DIE_T_MAX)
+ 		return pca9468_stop(pc, "temperature", true);
+-	if (pc->vbat_uv >= DC_VBAT_MAX_UV) {
++	vcv = min_t(unsigned int, cv_uv, DC_VBAT_CV_UV);
++	if (pc->vbat_uv >= vcv + DC_VBAT_MAX_UV - DC_VBAT_CV_UV) {
+ 		pc->done = true;
+ 		return pca9468_stop(pc, "battery voltage limit", false);
+ 	}
+-	if (pc->vbat_uv >= DC_VBAT_CV_UV && !pc->cv) {
++	if (pc->vbat_uv >= vcv && !pc->cv) {
+ 		pc->cv = true;
+ 		dev_info(pc->dev, "constant voltage at %d uV\n", pc->vbat_uv);
+ 	}
+-	if (pc->cv && pc->vbat_uv > DC_VBAT_CV_UV) {
+-		if (pc->target_ua <= DC_TOPOFF_UA + DC_CV_STEP_UA) {
+-			pc->done = true;
+-			return pca9468_stop(pc, "done, top-off on the main charger", false);
+-		}
+-		pc->target_ua -= DC_CV_STEP_UA;
+-	}
+ 
+ 	/*
+ 	 * The IIN ADC under-reads at high current (1.25 A shown with ~2.5 A
+@@ -359,6 +359,34 @@ static void pca9468_run(struct pca9468 *pc)
+ 		iin = max_t(s64, iin, div64_s64((s64)ibat * pc->vbat_uv * 100,
+ 						(s64)pc->vin_uv * DC_EFFICIENCY_PCT));
+ 
++	/*
++	 * Constant voltage: hold VBAT by lowering the PPS voltage, as stock
++	 * does. Cutting the PPS current limit below the real current instead
++	 * drops the source into current limit and the charge pump out.
++	 */
++	if (pc->cv) {
++		if (iin <= DC_TOPOFF_UA) {
++			pc->done = true;
++			return pca9468_stop(pc, "done, top-off on the main charger", false);
++		}
++		ret = 0;
++		if (pc->vbat_uv > vcv) {
++			if (pc->ta_uv - DC_CV_TA_STEP_UV < DC_TA_MIN_UV) {
++				pc->done = true;
++				return pca9468_stop(pc, "done, TA at its minimum", false);
++			}
++			ret = pca9468_pps(pc, pc->ta_uv - DC_CV_TA_STEP_UV, pc->ta_ua);
++		} else if (pc->vbat_uv < vcv - DC_CV_HYST_UV &&
++			   pc->ta_uv + DC_CV_TA_STEP_UV / 2 <= ta_max) {
++			ret = pca9468_pps(pc, pc->ta_uv + DC_CV_TA_STEP_UV / 2, pc->ta_ua);
++		}
++		if (ret)
++			return pca9468_stop(pc, "PPS request failed", true);
++		dev_dbg(pc->dev, "cv: ta %u/%u vin %d iin %d vbat %d ibat %d\n",
++			pc->ta_uv, pc->ta_ua, pc->vin_uv, iin, pc->vbat_uv, ibat);
++		return;
++	}
++
+ 	hot = pc->die_c > DC_DIE_T_THROTTLE || temp > DC_BATT_T_THROTTLE;
+ 	cool = pc->die_c < DC_DIE_T_THROTTLE - 5 && temp < DC_BATT_T_THROTTLE - 20;
+ 	if (hot && !pc->cv && pc->target_ua > DC_IIN_FLOOR_UA) {
+-- 
+2.56.1
+
