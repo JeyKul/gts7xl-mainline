@@ -2,6 +2,12 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-05 night: Galaxy Companion in the [gts7xl] repo
+
+- galaxy-companion 1.0.1-2 (built from JeyKul/galaxy-companion `integration` with packaging/arch/PKGBUILD) added to the `modules` release by hand: repo-add on the downloaded gts7xl.db, package + db uploaded with --clobber. Tablet: `pacman -Si gts7xl/galaxy-companion` works; arch-setup installs it.
+- CI regenerates gts7xl.db from scratch (tools/module-repo.py) and will drop it on the next run. The uncommitted module-repo.py/build.yml rework (kernel as linux-gts7xl package, per-run LOCALVERSION) is not mine to finish here: when it lands, have it repo-add the latest galaxy-companion package from github.com/JeyKul/galaxy-companion/releases.
+- Device image: Samsung's public store resources.samsungosp.com/v1/products/<code>.json (no account/token) replaces the SCPM flow in PR #3.
+
 ## 2026-12-05 evening: automatic direct charging run, CV phase, Galaxy Companion
 
 - First automatic run (UGREEN 100 W, APDO 6 3.3-11 V 3 A): started at 84 % on its own, PPS at the 10.48 V ceiling, charger in current limit at the 2.55 A target, ~4.0 A into the battery at 4.28 V (~17 W, was ~9 W), die 46 C, batt 29.5 C. PCA9468 IIN ADC under-reads (0.8 A shown, ~2 A real): the fuel-gauge cross-check regulates. Handed over at 4.30 V after 75 s (85 %): IR drop under 4 A.
