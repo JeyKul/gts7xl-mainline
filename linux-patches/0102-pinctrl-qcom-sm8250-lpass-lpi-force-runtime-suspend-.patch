@@ -1,0 +1,30 @@
+From 34de3814e6dde0136fb7b0c59eef8139ac7b9fc0 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 00:42:36 +0100
+Subject: [PATCH 102/103] pinctrl: qcom: sm8250-lpass-lpi: force runtime
+ suspend across system sleep
+
+A pin controller still runtime-active at suspend keeps the ADSP's
+LPASS_HW_MACRO/DCODEC votes for the whole sleep. Same as the SM8650
+fix posted on linux-arm-msm on 2026-11-12.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c b/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c
+index 454de788be21..17affefce731 100644
+--- a/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c
++++ b/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c
+@@ -137,6 +137,7 @@ static const struct of_device_id lpi_pinctrl_of_match[] = {
+ MODULE_DEVICE_TABLE(of, lpi_pinctrl_of_match);
+ 
+ static const struct dev_pm_ops lpi_pinctrl_pm_ops = {
++	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+ 	RUNTIME_PM_OPS(pm_clk_suspend, pm_clk_resume, NULL)
+ };
+ 
+-- 
+2.56.1
+
