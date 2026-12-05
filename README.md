@@ -77,7 +77,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 |---|---|---|
 | Battery, fuel gauge: MAX77705 | ✅ | |
 | Charging: MAX77705 | ✅ | 900mA without USB-PD |
-| Fast charging | 🟡 | 9V USB-PD at 1.65 A by default, negotiated by the kernel driver; `gts7xl-charge-control` keeps the thermal limits. Direct charging (PCA9468 2:1 fed by USB PD PPS, 0094 + `gts7xl-dc`, by hand): 4.1 A into the battery (~17 W) on a 100 W charger, die 45 C; thermal throttling, not yet automatic |
+| Fast charging | 🟡 | 9V USB-PD at 1.65 A by default, negotiated by the kernel driver; `gts7xl-charge-control` keeps the thermal limits. Direct charging (PCA9468 2:1 fed by USB PD PPS): kernel driver `pca9468_charger` (0096, 0097) starts by itself on a PPS charger below 4.20 V and hands over at 4.30 V; by hand it reached ~21 W into the battery (charger's 3 A limit). The automatic loop is not yet tested on a real charge |
 
 ### Sensors
 
