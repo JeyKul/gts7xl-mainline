@@ -1,0 +1,283 @@
+From e02a6a182416a9b4d44c903adac966fc2989281e Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 19:15:27 +0100
+Subject: [PATCH] Input: samsung-w90xx: pen dock detection and charging on the
+ rear garage
+
+pdct gpio (stock wacom,pdct-gpio) reports SW_PEN_INSERTED and
+pen_docked. Docked: ENABLE + START, KEEP_ON after a second; undocked:
+KEEP_OFF, as the Tab S9 Ultra mainline driver does. pen_ble_reset sends
+RESET (new BLE pairing) only while docked.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    |   2 +
+ drivers/input/touchscreen/samsung-w90xx.c     | 183 ++++++++++++++++--
+ 2 files changed, 174 insertions(+), 11 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index e67e712f4..a75cf1a86 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -847,6 +847,8 @@ pen@56 {
+ 		interrupts = <136 IRQ_TYPE_LEVEL_LOW>;
+ 		vdd-supply = <&vdd_spen>;
+ 		fwe-gpios = <&tlmm 6 GPIO_ACTIVE_HIGH>;
++		/* stock wacom,pdct-gpio: high while the pen is on the rear garage */
++		pdct-gpios = <&tlmm 7 GPIO_ACTIVE_HIGH>;
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&pen_default>;
+ 	};
+diff --git a/drivers/input/touchscreen/samsung-w90xx.c b/drivers/input/touchscreen/samsung-w90xx.c
+index 81cc2f150..dab11c89f 100644
+--- a/drivers/input/touchscreen/samsung-w90xx.c
++++ b/drivers/input/touchscreen/samsung-w90xx.c
+@@ -12,6 +12,7 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/workqueue.h>
+ 
+ #define W90XX_COORD_LEN		(16 + 1)
+ #define W90XX_COORD_PACKET	1
+@@ -21,13 +22,113 @@
+ #define W90XX_MAX_PRESSURE	4095
+ #define W90XX_MAX_TILT		63
+ 
++/*
++ * Pen charging on the rear garage (Samsung's COM_BLE_C_* commands). The
++ * sequence follows the Tab S9 Ultra mainline driver: ENABLE then START when
++ * docked, KEEP_ON within the minute START charges for, KEEP_OFF when the pen
++ * leaves. RESET also clears the pen's BLE bond and makes it advertise.
++ */
++#define W90XX_BLE_CHARGE_BASE	0xe8
++#define W90XX_BLE_CHARGE_MAX	5
++#define W90XX_BLE_ENABLE	0xe9
++#define W90XX_BLE_RESET		0xea
++#define W90XX_BLE_START		0xeb
++#define W90XX_BLE_KEEP_ON	0xec
++#define W90XX_BLE_KEEP_OFF	0xed
++#define W90XX_CHARGE_DELAY_MS	1000
++
+ struct w90xx {
+ 	struct i2c_client *client;
+ 	struct input_dev *input;
+ 	unsigned int tool;
+ 	u8 last_hdr;
++
++	struct gpio_desc *pdct;		/* high while the pen is on the garage */
++	struct delayed_work charge_work;
++	struct mutex cmd_lock;
++	bool docked;
++	u8 charge_stage;
+ };
+ 
++static int w90xx_send(struct w90xx *pen, u8 cmd)
++{
++	int ret;
++
++	mutex_lock(&pen->cmd_lock);
++	ret = i2c_master_send(pen->client, &cmd, 1);
++	mutex_unlock(&pen->cmd_lock);
++	return ret == 1 ? 0 : (ret < 0 ? ret : -EIO);
++}
++
++static void w90xx_charge_work(struct work_struct *work)
++{
++	struct w90xx *pen = container_of(to_delayed_work(work), struct w90xx, charge_work);
++	struct device *dev = &pen->client->dev;
++	int ret;
++
++	if (!READ_ONCE(pen->docked)) {
++		pen->charge_stage = 0;
++		ret = w90xx_send(pen, W90XX_BLE_KEEP_OFF);
++		if (ret)
++			dev_dbg(dev, "could not stop pen charging: %d\n", ret);
++		return;
++	}
++
++	if (pen->charge_stage == 0) {
++		ret = w90xx_send(pen, W90XX_BLE_ENABLE);
++		if (!ret) {
++			usleep_range(20000, 25000);
++			ret = w90xx_send(pen, W90XX_BLE_START);
++		}
++		if (!ret) {
++			pen->charge_stage = 1;
++			dev_info(dev, "pen charging started\n");
++		} else {
++			dev_warn(dev, "could not start pen charging: %d\n", ret);
++		}
++		queue_delayed_work(system_dfl_wq, &pen->charge_work,
++				   msecs_to_jiffies(W90XX_CHARGE_DELAY_MS));
++		return;
++	}
++
++	if (pen->charge_stage == 1) {
++		ret = w90xx_send(pen, W90XX_BLE_KEEP_ON);
++		if (!ret)
++			pen->charge_stage = 2;
++		else
++			queue_delayed_work(system_dfl_wq, &pen->charge_work,
++					   msecs_to_jiffies(W90XX_CHARGE_DELAY_MS));
++	}
++}
++
++static void w90xx_update_docked(struct w90xx *pen)
++{
++	bool docked = gpiod_get_value_cansleep(pen->pdct) > 0;
++
++	if (docked == READ_ONCE(pen->docked))
++		return;
++	WRITE_ONCE(pen->docked, docked);
++	pen->charge_stage = 0;
++	input_report_switch(pen->input, SW_PEN_INSERTED, docked);
++	input_sync(pen->input);
++	sysfs_notify(&pen->client->dev.kobj, NULL, "pen_docked");
++	dev_info(&pen->client->dev, "pen %s\n", docked ? "docked" : "undocked");
++	mod_delayed_work(system_dfl_wq, &pen->charge_work, 0);
++}
++
++static irqreturn_t w90xx_pdct_irq(int irq, void *dev_id)
++{
++	w90xx_update_docked(dev_id);
++	return IRQ_HANDLED;
++}
++
++static void w90xx_stop_charge_work(void *data)
++{
++	struct w90xx *pen = data;
++
++	cancel_delayed_work_sync(&pen->charge_work);
++}
++
+ static bool dump;
+ module_param(dump, bool, 0644);
+ MODULE_PARM_DESC(dump, "Log packets whose header byte changed");
+@@ -95,6 +196,13 @@ static int w90xx_probe(struct i2c_client *client)
+ 	if (!pen)
+ 		return -ENOMEM;
+ 	pen->client = client;
++	mutex_init(&pen->cmd_lock);
++	INIT_DELAYED_WORK(&pen->charge_work, w90xx_charge_work);
++	i2c_set_clientdata(client, pen);
++
++	pen->pdct = devm_gpiod_get_optional(dev, "pdct", GPIOD_IN);
++	if (IS_ERR(pen->pdct))
++		return dev_err_probe(dev, PTR_ERR(pen->pdct), "failed to get pdct gpio\n");
+ 
+ 	/* Must stay low or the digitizer enters its firmware update mode */
+ 	fwe = devm_gpiod_get(dev, "fwe", GPIOD_OUT_LOW);
+@@ -127,6 +235,8 @@ static int w90xx_probe(struct i2c_client *client)
+ 	input_set_abs_params(input, ABS_DISTANCE, 0, 255, 0, 0);
+ 	input_set_abs_params(input, ABS_TILT_X, -W90XX_MAX_TILT, W90XX_MAX_TILT, 0, 0);
+ 	input_set_abs_params(input, ABS_TILT_Y, -W90XX_MAX_TILT, W90XX_MAX_TILT, 0, 0);
++	if (pen->pdct)
++		input_set_capability(input, EV_SW, SW_PEN_INSERTED);
+ 
+ 	ret = input_register_device(input);
+ 	if (ret)
+@@ -141,20 +251,33 @@ static int w90xx_probe(struct i2c_client *client)
+ 	if (ret != 1)
+ 		return dev_err_probe(dev, ret < 0 ? ret : -EIO, "digitizer not responding\n");
+ 
++	if (pen->pdct) {
++		ret = devm_add_action_or_reset(dev, w90xx_stop_charge_work, pen);
++		if (ret)
++			return ret;
++		ret = devm_request_threaded_irq(dev, gpiod_to_irq(pen->pdct), NULL,
++						w90xx_pdct_irq,
++						IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING |
++						IRQF_ONESHOT, "w90xx-pdct", pen);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to request pdct irq\n");
++		w90xx_update_docked(pen);
++		if (!pen->docked) {
++			input_report_switch(input, SW_PEN_INSERTED, 0);
++			input_sync(input);
++		}
++	}
++
+ 	dev_info(dev, "pen digitizer started\n");
+ 	return 0;
+ }
+ 
+-/* Pen charging commands: 0xe8 disable, then 0xe9 enable makes the pen advertise over BLE */
+-#define W90XX_BLE_CHARGE_BASE	0xe8
+-#define W90XX_BLE_CHARGE_MAX	5
+-
++/* Raw COM_BLE_C_* command, 0-5 for 0xe8-0xed; for tests */
+ static ssize_t ble_charge_store(struct device *dev, struct device_attribute *attr,
+ 				const char *buf, size_t count)
+ {
+-	struct i2c_client *client = to_i2c_client(dev);
++	struct w90xx *pen = dev_get_drvdata(dev);
+ 	unsigned int mode;
+-	u8 cmd;
+ 	int ret;
+ 
+ 	ret = kstrtouint(buf, 0, &mode);
+@@ -163,17 +286,55 @@ static ssize_t ble_charge_store(struct device *dev, struct device_attribute *att
+ 	if (mode > W90XX_BLE_CHARGE_MAX)
+ 		return -EINVAL;
+ 
+-	cmd = W90XX_BLE_CHARGE_BASE + mode;
+-	ret = i2c_master_send(client, &cmd, 1);
+-	if (ret != 1)
+-		return ret < 0 ? ret : -EIO;
++	ret = w90xx_send(pen, W90XX_BLE_CHARGE_BASE + mode);
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_WO(ble_charge);
+ 
++static ssize_t pen_docked_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct w90xx *pen = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%d\n", READ_ONCE(pen->docked));
++}
++static DEVICE_ATTR_RO(pen_docked);
++
++/*
++ * Samsung's "Reset S Pen": the docked pen forgets its BLE bond and advertises
++ * for a new host. Never automatic, since it destroys a valid bond.
++ */
++static ssize_t pen_ble_reset_store(struct device *dev, struct device_attribute *attr,
++				   const char *buf, size_t count)
++{
++	struct w90xx *pen = dev_get_drvdata(dev);
++	bool reset;
++	int ret;
++
++	ret = kstrtobool(buf, &reset);
++	if (ret)
++		return ret;
++	if (!reset)
++		return -EINVAL;
++	if (!pen->pdct || !READ_ONCE(pen->docked))
++		return -ENODEV;
++
++	cancel_delayed_work_sync(&pen->charge_work);
++	ret = w90xx_send(pen, W90XX_BLE_RESET);
++	/* RESET charges like START: KEEP_ON follows */
++	pen->charge_stage = ret ? 0 : 1;
++	mod_delayed_work(system_dfl_wq, &pen->charge_work,
++			 ret ? 0 : msecs_to_jiffies(W90XX_CHARGE_DELAY_MS));
++	if (ret)
++		return ret;
++	dev_info(dev, "pen BLE reset for pairing\n");
+ 	return count;
+ }
+-static DEVICE_ATTR_WO(ble_charge);
++static DEVICE_ATTR_WO(pen_ble_reset);
+ 
+ static struct attribute *w90xx_attrs[] = {
+ 	&dev_attr_ble_charge.attr,
++	&dev_attr_pen_docked.attr,
++	&dev_attr_pen_ble_reset.attr,
+ 	NULL
+ };
+ ATTRIBUTE_GROUPS(w90xx);
+-- 
+2.56.1
+

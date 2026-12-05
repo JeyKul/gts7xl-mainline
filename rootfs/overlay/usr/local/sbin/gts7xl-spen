@@ -76,13 +76,16 @@ def do_action(keys, action):
 
 
 def pair_reset():
-    """BLE RESET (0xea) then KEEP_ON (0xec) through the digitizer: the pen on
-    the charging area forgets its bond and advertises for a new host."""
-    for node in glob.glob("/sys/bus/i2c/drivers/samsung-w90xx/*/ble_charge"):
-        for mode in ("2", "4"):
+    """The docked built-in pen forgets its bond and advertises for a new host
+    (digitizer RESET, then KEEP_ON). Does nothing while the pen is not docked."""
+    for node in glob.glob("/sys/bus/i2c/drivers/samsung-w90xx/*/pen_ble_reset"):
+        try:
             with open(node, "w") as f:
-                f.write(mode)
-            time.sleep(1)
+                f.write("1")
+            return True
+        except OSError:		# ENODEV: not on the garage
+            return False
+    return False
 
 
 class Agent(dbus.service.Object):
@@ -208,8 +211,8 @@ class Pen:
         # since RESET destroys it. The S Pen Pro pairs with its button held.
         if time.time() - self.last_reset > 60:
             self.last_reset = time.time()
-            pair_reset()
-            print("pen reset for pairing", flush=True)
+            if pair_reset():
+                print("pen reset for pairing", flush=True)
 
     def use(self, dev, props, objects):
         device = dbus.Interface(self.bus.get_object(BLUEZ, dev), DEVICE)
@@ -223,8 +226,8 @@ class Pen:
             # An unpaired pen stops advertising after a while: reset it again.
             if not props["Paired"] and time.time() - self.last_reset > 60:
                 self.last_reset = time.time()
-                pair_reset()
-                print("pen reset for pairing", flush=True)
+                if pair_reset():
+                    print("pen reset for pairing", flush=True)
             device.Connect(timeout=30)
             return
         if not props["ServicesResolved"] or self.char:
