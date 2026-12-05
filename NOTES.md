@@ -2,6 +2,13 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-05 evening: automatic direct charging run, CV phase, Galaxy Companion
+
+- First automatic run (UGREEN 100 W, APDO 6 3.3-11 V 3 A): started at 84 % on its own, PPS at the 10.48 V ceiling, charger in current limit at the 2.55 A target, ~4.0 A into the battery at 4.28 V (~17 W, was ~9 W), die 46 C, batt 29.5 C. PCA9468 IIN ADC under-reads (0.8 A shown, ~2 A real): the fuel-gauge cross-check regulates. Handed over at 4.30 V after 75 s (85 %): IR drop under 4 A.
+- 0101: CV phase (target -100 mA/s while VBAT > 4.30 V, top-off 500 mA, hard stop 4.33 V). Run: CV from 4.30 V at 86 %, 85 -> 87 % in ~90 s at ~3 A, then "charge pump not active" without fault bits at target 2.15 A (MAX77705 took over, safe). Suspect: PPS kept at 10.48 V while its current limit drops (stock lowers the voltage in CV). 0102 logs STS_A-D and ta/vin/vbat at that stop: read it on the next run.
+- 0100: GARAGE_STATUS (0xee) every 30 s, reply packet (0x0e, 0x06) -> pen_charging / pen_orientation (S9U names). Flashed out/dc3.img; pen_charging works from the dock state; no garage reply seen yet (orientation unknown, pen was undocked; check with dump=1 while docked).
+- Galaxy Companion replaces gts7xl-spen and Pen Actions: profile gts7xlwifi with spen-dock + spen-remote (pen_docked, pen_ble_reset), its pairing service paired/connected the pen (battery 100, button actions, gestures). KDE front end (Kirigami, galaxy-companion-kde) and an Arch PKGBUILD in our fork (branches kde, gts7xl = upstream + PRs #2 #3 + kde); package installed on the tablet. Upstream CI (podman) passes on main, PR #2 and #3.
+
 ## 2026-12-05: built-in S Pen pairs (BLE)
 
 - The 0xe8/0xe9 charge toggle never made the built-in pen advertise. Digitizer RESET (0xea, `ble_charge` 2) does: "SPEN NA", service 0xfd6c, Wacom address. Calling Pair() from the tablet times out and loops.
