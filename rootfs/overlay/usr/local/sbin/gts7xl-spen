@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 # S Pen button and air gestures over Bluetooth LE, through BlueZ and uinput.
-# Protocol from LineageOS SPenActions. The pen only advertises for a few
-# seconds after its charging is toggled through the digitizer.
+# Protocol from LineageOS SPenActions. Pairing as the Tab S9 Ultra mainline
+# port found it: a digitizer RESET clears the built-in pen's bond and makes it
+# advertise; we only connect and the pen starts pairing itself.
 import fcntl, glob, grp, os, struct, time
 
 import dbus
@@ -74,26 +75,39 @@ def do_action(keys, action):
         keys.tap(key)
 
 
-def toggle_charging():
+def pair_reset():
+    """BLE RESET (0xea) then KEEP_ON (0xec) through the digitizer: the pen on
+    the charging area forgets its bond and advertises for a new host."""
     for node in glob.glob("/sys/bus/i2c/drivers/samsung-w90xx/*/ble_charge"):
-        for mode in ("0", "1"):
+        for mode in ("2", "4"):
             with open(node, "w") as f:
                 f.write(mode)
-            time.sleep(0.2)
+            time.sleep(1)
 
 
 class Agent(dbus.service.Object):
+    """Accepts the pairing the pen starts itself; anything else is rejected."""
+
+    def __init__(self, bus, path, pen):
+        super().__init__(bus, path)
+        self.pen = pen
+
+    def check(self, device):
+        props = self.pen.objects().get(device, {}).get(DEVICE, {})
+        if not self.pen.is_pen(props):
+            raise dbus.DBusException("not an S Pen", name="org.bluez.Error.Rejected")
+
     @dbus.service.method(AGENT, in_signature="ou")
     def RequestConfirmation(self, device, passkey):
-        pass
+        self.check(device)
 
     @dbus.service.method(AGENT, in_signature="o")
     def RequestAuthorization(self, device):
-        pass
+        self.check(device)
 
     @dbus.service.method(AGENT, in_signature="os")
     def AuthorizeService(self, device, uuid):
-        pass
+        self.check(device)
 
     @dbus.service.method(AGENT)
     def Release(self):
@@ -112,9 +126,10 @@ class Pen:
         self.char = None
         self.down = False
         self.gesture = False
-        self.agent = Agent(self.bus, AGENT_PATH)
+        self.last_reset = 0
+        self.agent = Agent(self.bus, AGENT_PATH, self)
         self.manager = dbus.Interface(self.bus.get_object(BLUEZ, "/org/bluez"), BLUEZ + ".AgentManager1")
-        self.manager.RegisterAgent(AGENT_PATH, "NoInputNoOutput")
+        self.manager.RegisterAgent(AGENT_PATH, "DisplayYesNo")
         self.manager.RequestDefaultAgent(AGENT_PATH)
         self.bus.add_signal_receiver(self.interfaces_added, "InterfacesAdded",
                                      "org.freedesktop.DBus.ObjectManager")
@@ -181,12 +196,20 @@ class Pen:
             if address == self.known() or self.is_pen(props):
                 self.use(dev, props, objects)
                 return
+        if not adapter["Pairable"]:
+            dbus.Interface(self.bus.get_object(BLUEZ, path), PROPS).Set(
+                ADAPTER, "Pairable", dbus.Boolean(True))
         if not adapter["Discovering"]:
             obj = dbus.Interface(self.bus.get_object(BLUEZ, path), ADAPTER)
             obj.SetDiscoveryFilter({"Transport": "le"})
-            toggle_charging()
             obj.StartDiscovery()
             print("looking for the pen", flush=True)
+        # No pen bonded: make the built-in pen advertise. Never with a bond,
+        # since RESET destroys it. The S Pen Pro pairs with its button held.
+        if time.time() - self.last_reset > 60:
+            self.last_reset = time.time()
+            pair_reset()
+            print("pen reset for pairing", flush=True)
 
     def use(self, dev, props, objects):
         device = dbus.Interface(self.bus.get_object(BLUEZ, dev), DEVICE)
@@ -196,13 +219,12 @@ class Pen:
             # Desktop agents (KDE's bluedevil) take over as default after login
             # and refuse the pen's pairing; claim it back first
             self.manager.RequestDefaultAgent(AGENT_PATH)
-            if not props["Paired"]:
-                # The pen only authorizes its button service for a bond made in
-                # pairing mode: a charge toggle starts it for the built-in pen,
-                # the S Pen Pro needs its button held
-                toggle_charging()
-                time.sleep(1)
-                device.Pair(timeout=30)
+            # The pen starts pairing itself once connected; the agent accepts it.
+            # An unpaired pen stops advertising after a while: reset it again.
+            if not props["Paired"] and time.time() - self.last_reset > 60:
+                self.last_reset = time.time()
+                pair_reset()
+                print("pen reset for pairing", flush=True)
             device.Connect(timeout=30)
             return
         if not props["ServicesResolved"] or self.char:

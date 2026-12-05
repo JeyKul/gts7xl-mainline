@@ -2,6 +2,13 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-05: built-in S Pen pairs (BLE)
+
+- The 0xe8/0xe9 charge toggle never made the built-in pen advertise. Digitizer RESET (0xea, `ble_charge` 2) does: "SPEN NA", service 0xfd6c, Wacom address. Calling Pair() from the tablet times out and loops.
+- Fix from the Tab S9 Ultra mainline port (agcarbajo/ubuntu-galaxy-tab-s9-ultra, scripts/probe-spen-pairing.py, samsung_wacom_w90xx.c): only Connect(); the pen starts pairing itself, a DisplayYesNo agent accepts. Paired as "SPEN 02 (A1DC)", button and air gestures work, battery 40.
+- gts7xl-spen: RESET + KEEP_ON (0xec) only while no pen is bonded (RESET destroys a bond), adapter Pairable, agent accepts S Pens only. Clean test: no bond -> connected in 12 s.
+- Next: pen charging on the rear like the S9U driver: pdct = TLMM 7 (stock `wacom,pdct-gpio`, high when docked, verified), ENABLE+START, KEEP_ON after 1 s, GARAGE_STATUS (0xee) every 30 s, KEEP_OFF on undock; reset only when docked.
+
 ## 2026-12-05: magnetometer calibration
 
 - No Samsung mag data in efs/sec_efs (FactoryApp/sensors empty). Persist registry: ak0991x fac_cal corr_mat (soft iron, applied in the DSP), fac_cal bias 0, sns_mag_cal_persist_s0c0 (gauss) from stock: accuracy 0.
