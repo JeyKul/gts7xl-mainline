@@ -193,3 +193,16 @@ List: GNOME cover sleep, keyboard/touchpad after sleep, brightness, mics, magnet
 - KDE's power profile switch: tuned-ppd + gts7xl-power. PowerDevil only looks for a PPD service at startup.
 - The iris -ELOOP was real, also on a clean boot: iris loads its firmware inside open() of the video node, so the firmware lookups nest in the open's path walk and share its symlink budget (MAXSYMLINKS 40). Each of up to 4 search paths per segment crosses /lib -> usr/lib, so by venus.b19 the budget is gone. Fix: firmware_class.path=/usr/lib/firmware on the kernel command line, a direct path without a symlink. 1080p round trip clean afterwards, no -40.
 - CDSP: patch 0066, firmware cdsp.* from apnhlos (firstboot video()); FASTRPC_IOCTL_INIT_ATTACH succeeds on /dev/fastrpc-cdsp.
+## 2026-12-06: suspend, ADSP held awake by speaker playback
+- Kernel 7.4.0-rc5-gts7xl-1. Sleep helpers (gts7xl-sleep hook, gts7xl-audio-sleep) were missing on this rootfs (image predates them): installed by hand, still aosd/cxsd/ddr 0. SLPI crashes on resume when the hook stops sensord (sensor_process fatal, auto-recovers).
+- Bisected with audio-up disabled at boot (drop-in, removed again), qcom_stats adsp after each step, 10 s windows:
+  * DSPs only, q6/apr modules, card, mixer routes: ADSP sleeps 100 %.
+  * 1 s capture (hw:0,1, VA macro): ADSP sleeps again afterwards.
+  * 1 s speaker playback (hw:0,0, MultiMedia1 -> PRIMARY_TDM_RX_0 -> cs35l41 x4): ADSP never sleeps again, until reboot. Same with the amps runtime-suspended, and with the card and q6 modules unloaded.
+  * No IPC traffic to the ADSP afterwards (held, not woken). No LPASS clock in the clk tree held; VA macro/LPI votes drop correctly (clk_summary read earlier was stale).
+- Tried: BE .shutdown that sets PRI_TDM_IBIT to 0 (same as Val Packett's "ASoC: qcom: sm8250: shut down MI2S/TDM AFE port clocks", v2 5/6, which fixes the same symptom on SM8350 MI2S). On our TDM path: no change. q6afe vote-handle fix (v2 1/6) is already in 7.4. Shutdown order is port stop -> clock off; command accepted.
+- Kona firmware has no DSPPM (624) or sysmon (634) SMEM items, only 606/613 sleep stats (scratchpad dspstats.ko), so the SM8550 method (retroforge #46: sysmon sleep latency -> QSH BLE hub) doesn't apply; no qsh_ble in our ADSP/SLPI firmware.
+- Stopping the ADSP via remoteproc with LPASS clients loaded hard-resets the tablet (same as retroforge's report).
+- Others: pocknix (Retroid Pocket 5, SM8250) gets bi_tcxo to 0 with camcc + dsi_phy fixes (we have both as 0075/0077), still cxsd 0; their maintainer: "ADSP is the last thing keeping CX up on sm8250", nobody has full collapse on SM8250 yet. SM8550 needed LPI pinctrl pm_runtime_force_suspend across system sleep (lore 2026-11-12) for CX; port that too.
+- Next: what stays on in the ADSP after TDM playback (LPAIF/TDM HW state, port slot-mapping/custom header params, cs35l41 TDM TX return lane); try playback through a different BE (MI2S) to tell TDM from RX in general; LPI force-suspend patch; SLPI (sensord streams keep it awake).
+- 2026-12-06 kernel gts7xl-18 (CI run 47583986328, 0101-0103): ADSP now sleeps in suspend (~63 s of 60 s test, was 0). aosd/cxsd/ddr still 0. Next blocker: SLPI only 3.5 s asleep + sensor_process crash on resume (hook kills sensord). Fix: stop sensor streams cleanly before sleep, retest.
