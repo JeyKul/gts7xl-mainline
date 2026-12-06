@@ -4,7 +4,9 @@
 #    the CXO) on through suspend. Removing the root port lets it power down;
 #    a rescan after wake brings Wi-Fi back and NetworkManager reconnects.
 #  - Sensors: the DSP streams wake the CPU many times a second.
-SENSORS="gts7xl-sensord-accel gts7xl-sensord-light gts7xl-sensord-motion@gyro gts7xl-sensord-motion@mag gts7xl-sensord-motion@compass"
+#    The file service goes too: the SLPI calls it during suspend, and with
+#    the server frozen sensor_process crashes and restarts on wake.
+SENSORS="gts7xl-sensord-accel gts7xl-sensord-light gts7xl-sensord-motion@gyro gts7xl-sensord-motion@mag gts7xl-sensord-motion@compass gts7xl-sensord-fs"
 STATE=/run/gts7xl-sleep
 case "$1/$2" in
 pre/*)
