@@ -1,0 +1,68 @@
+From 4eaf35a2f353fadf893f19ba3ac27f023b3b5c22 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 13:13:53 +0100
+Subject: [PATCH 105/105] pmdomain: core: drop performance states across system
+ suspend
+
+genpd drops a device's performance state on runtime suspend, but not
+on system suspend. A device that is still runtime active at
+suspend_noirq (UFS here), or one that never enabled runtime PM and got
+its state from required-opps (camcc, dispcc), keeps voting its parent
+rail through s2idle: on SM8250 that is CX and MMCX at LOW_SVS in the
+RPMh sleep set, which blocks CX collapse.
+
+Save and drop the state in genpd_finish_suspend() and restore it in
+genpd_finish_resume(). Devices on a wakeup path return before this and
+keep theirs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/pmdomain/core.c   | 12 ++++++++++++
+ include/linux/pm_domain.h |  1 +
+ 2 files changed, 13 insertions(+)
+
+diff --git a/drivers/pmdomain/core.c b/drivers/pmdomain/core.c
+index 964e44c2f78f..77cfe066ef0d 100644
+--- a/drivers/pmdomain/core.c
++++ b/drivers/pmdomain/core.c
+@@ -1681,6 +1681,14 @@ static int genpd_finish_suspend(struct device *dev,
+ 	}
+ 
+ 	genpd_lock(genpd);
++	/*
++	 * A device that is runtime active here, or that never enabled
++	 * runtime PM, still holds its performance state, which keeps the
++	 * parent rail (CX, MMCX) from collapsing while the system sleeps.
++	 * Drop it as runtime suspend would, and restore it on resume.
++	 */
++	if (dev_gpd_data(dev)->performance_state)
++		dev_gpd_data(dev)->sys_pstate = genpd_drop_performance_state(dev);
+ 	genpd->suspended_count++;
+ 	genpd_sync_power_off(genpd, true, 0);
+ 	genpd_unlock(genpd);
+@@ -1730,6 +1738,10 @@ static int genpd_finish_resume(struct device *dev,
+ 	genpd_lock(genpd);
+ 	genpd_sync_power_on(genpd, true, 0);
+ 	genpd->suspended_count--;
++	if (dev_gpd_data(dev)->sys_pstate) {
++		genpd_restore_performance_state(dev, dev_gpd_data(dev)->sys_pstate);
++		dev_gpd_data(dev)->sys_pstate = 0;
++	}
+ 	genpd_unlock(genpd);
+ 
+ 	if (genpd->dev_ops.stop && genpd->dev_ops.start &&
+diff --git a/include/linux/pm_domain.h b/include/linux/pm_domain.h
+index 14e0e346c610..4a02b2d588d6 100644
+--- a/include/linux/pm_domain.h
++++ b/include/linux/pm_domain.h
+@@ -301,6 +301,7 @@ struct generic_pm_domain_data {
+ 	unsigned int performance_state;
+ 	unsigned int default_pstate;
+ 	unsigned int rpm_pstate;
++	unsigned int sys_pstate;
+ 	unsigned int opp_token;
+ 	bool hw_mode;
+ 	bool rpm_always_on;
+-- 
+2.56.1
+

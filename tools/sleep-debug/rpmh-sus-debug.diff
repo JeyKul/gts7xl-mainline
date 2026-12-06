@@ -1,0 +1,34 @@
+diff --git a/drivers/soc/qcom/rpmh.c b/drivers/soc/qcom/rpmh.c
+index 360242a315e3..ce429cd4dd46 100644
+--- a/drivers/soc/qcom/rpmh.c
++++ b/drivers/soc/qcom/rpmh.c
+@@ -14,6 +14,7 @@
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/slab.h>
++#include <linux/suspend.h>
+ #include <linux/spinlock.h>
+ #include <linux/types.h>
+ #include <linux/wait.h>
+@@ -501,6 +502,21 @@ int rpmh_flush(struct rpmh_ctrlr *ctrlr)
+ 		goto write_next_wakeup;
+ 	}
+ 
++	if (pm_suspend_target_state != PM_SUSPEND_ON) {
++		struct batch_cache_req *b;
++		int i, j;
++
++		list_for_each_entry(p, &ctrlr->cache, list)
++			if (p->sleep_val != UINT_MAX && p->sleep_val)
++				pr_info("rpmh-sus a:%#x s:%#x w:%#x\n", p->addr, p->sleep_val, p->wake_val);
++		list_for_each_entry(b, &ctrlr->batch_cache, list)
++			for (i = 0; i < b->count; i++)
++				for (j = 0; j < b->rpm_msgs[i].msg.num_cmds; j++)
++					pr_info("rpmh-sus batch st%d a:%#x d:%#x\n", b->rpm_msgs[i].msg.state,
++						b->rpm_msgs[i].msg.cmds[j].addr, b->rpm_msgs[i].msg.cmds[j].data);
++		pr_info("rpmh-sus flush done\n");
++	}
++
+ 	/* Invalidate the TCSes first to avoid stale data */
+ 	rpmh_rsc_invalidate(ctrlr_to_drv(ctrlr));
+ 
