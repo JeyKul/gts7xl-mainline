@@ -98,26 +98,49 @@ def video():
                 b=os.path.basename(f)
                 copy(f,out+(fw+'.mbn' if b==fw+'.mdt' else b))
 
+class Part:
+    """A logical partition of super as a read-only block device, for a with block.
+
+    One extent becomes a read-only loop device. Several extents (stock firmware
+    can split vendor into 8) are joined with a read-only device-mapper linear
+    table over super, so nothing is copied and nothing is ever written.
+    """
+    def __init__(s,name):
+        s.name=name
+    def __enter__(s):
+        ext=super_extents(s.name)
+        sup=os.path.realpath(PL+'super')
+        if len(ext)==1:
+            sectors,start=ext[0]
+            s.dm=None
+            s.dev=run('losetup','--find','--show','--read-only','--offset',str(start*512),
+                      '--sizelimit',str(sectors*512),sup).strip()
+            return s.dev
+        s.dm='gts7xl-%s-ro-%d'%(s.name,os.getpid())
+        table,pos=[],0
+        for sectors,start in ext:
+            table.append('%d %d linear %s %d'%(pos,sectors,sup,start))
+            pos+=sectors
+        subprocess.run(['dmsetup','create','--readonly',s.dm],input='\n'.join(table)+'\n',
+                       check=True,capture_output=True,text=True)
+        run('udevadm','settle','--timeout=10')
+        s.dev='/dev/mapper/'+s.dm
+        return s.dev
+    def __exit__(s,*x):
+        if s.dm: run('dmsetup','remove','--retry',s.dm)
+        else: run('losetup','--detach',s.dev)
+
 def vendor():
     if os.path.exists(DEST+'/cirrus/cs35l41-dsp1-spk-prot.wmfw') and os.path.exists(DEST+'/cirrus/cs35l41-dsp1-spk-prot.bin'):
         return
-    ext=super_extents('vendor')
-    if len(ext)>1:
-        raise RuntimeError('vendor is split into %d pieces, not supported yet'%len(ext))
-    sectors,start=ext[0]
-    dev=run('losetup','--find','--show','--read-only','--offset',str(start*512),
-            '--sizelimit',str(sectors*512),os.path.realpath(PL+'super')).strip()
-    try:
-        # Stock vendor is EROFS, other ROMs may use ext4
-        with Ro(dev,None,'ro') as m:
-            # Stock names them cs35l40-*; this port's AOSP vendor already uses the Linux names
-            src=m+'/firmware/cs35l40-spk-dsp1-spk-prot'
-            if not os.path.exists(src+'.wmfw'):
-                src=m+'/firmware/cirrus/cs35l41-dsp1-spk-prot'
-            for e in ('.wmfw','.bin'):
-                copy(need(src+e),DEST+'/cirrus/cs35l41-dsp1-spk-prot'+e)
-    finally:
-        run('losetup','--detach',dev)
+    # Stock vendor is EROFS, other ROMs may use ext4
+    with Part('vendor') as dev, Ro(dev,None,'ro') as m:
+        # Stock names them cs35l40-*; this port's AOSP vendor already uses the Linux names
+        src=m+'/firmware/cs35l40-spk-dsp1-spk-prot'
+        if not os.path.exists(src+'.wmfw'):
+            src=m+'/firmware/cirrus/cs35l41-dsp1-spk-prot'
+        for e in ('.wmfw','.bin'):
+            copy(need(src+e),DEST+'/cirrus/cs35l41-dsp1-spk-prot'+e)
 
 def num(path):
     return int(open(path,'rb').read().split(b'\0')[0])

@@ -51,20 +51,11 @@ def firmware(fb, out):
 
 
 def vendor(fb, dest):
-    ext = fb.super_extents('vendor')
-    if len(ext) > 1:
-        raise RuntimeError('vendor is split into %d pieces, not supported yet' % len(ext))
-    sectors, start = ext[0]
-    dev = fb.run('losetup', '--find', '--show', '--read-only', '--offset', str(start * 512),
-                 '--sizelimit', str(sectors * 512), os.path.realpath(fb.PL + 'super')).strip()
-    try:
-        with fb.Ro(dev, None, 'ro') as m:
-            src = m + '/etc/sensors'
-            if not os.path.isdir(src):
-                raise RuntimeError('vendor has no etc/sensors')
-            print('vendor: %d files' % tree(src, dest + '/vendor/etc/sensors'))
-    finally:
-        fb.run('losetup', '--detach', dev)
+    with fb.Part('vendor') as dev, fb.Ro(dev, None, 'ro') as m:
+        src = m + '/etc/sensors'
+        if not os.path.isdir(src):
+            raise RuntimeError('vendor has no etc/sensors')
+        print('vendor: %d files' % tree(src, dest + '/vendor/etc/sensors'))
 
 
 def persist(fb, dest, refresh):
