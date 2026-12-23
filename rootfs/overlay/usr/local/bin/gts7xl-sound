@@ -1,0 +1,63 @@
+#!/bin/sh
+# Give PulseAudio the speakers, the microphones and HDMI. Runs in the user's session,
+# started with every PulseAudio (gts7xl-sound.service).
+#
+# Not for the login screen: it has a PulseAudio of its own, which ends at login and takes
+# the speakers with it.
+export LC_ALL=C
+U=$(id -u); [ "$U" -ge 1000 ] && [ "$U" -lt 60000 ] || exit 0
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/gts7xl-sound
+pa() { timeout 10 pactl "$@"; }
+
+for _ in $(seq 1 90); do [ -e /run/gts7xl-audio-ready ] && break; sleep 1; done
+[ -e /run/gts7xl-audio-ready ] || { echo "the sound card did not come up"; exit 1; }
+
+# The card can still be held by another PulseAudio for a moment: retry until it is there
+want() { # tries kind name module args...
+	t=$1 k=$2 n=$3; shift 3
+	for _ in $(seq 1 "$t"); do
+		pa list short "$k" | cut -f2 | grep -qx "$n" && return 0
+		pa load-module "$@"
+		sleep 1
+	done
+	pa list short "$k" | cut -f2 | grep -qx "$n" && return 0
+	echo "no $n"; return 1
+}
+
+speakers() { # tries
+	want "$1" sinks speakers module-alsa-sink device=hw:0,0 sink_name=speakers sink_properties=device.description=Speakers rate=48000 format=s16le channels=4 channel_map=front-left,front-right,rear-left,rear-right tsched=0 || return 1
+	# Full volume is far too loud for the first time. After that PulseAudio remembers it
+	[ -e "$STATE" ] || { pa set-sink-volume speakers 30% && mkdir -p "${STATE%/*}" && : > "$STATE"; }
+	want 10 sinks limited module-ladspa-sink sink_name=limited sink_master=speakers plugin=fast_lookahead_limiter_1913 label=fastLookaheadLimiter control=0,-6,0.025 channels=4 channel_map=front-left,front-right,rear-left,rear-right sink_properties=device.description=Limited
+	# Never past the limiter, but a headset that was chosen stays chosen
+	case $(pa get-default-sink) in '' | auto_null | speakers) pa set-default-sink limited ;; esac
+	return 0
+}
+speakers 10 && S=1 || S=
+
+want 10 sources mic module-alsa-source device=hw:0,1 source_name=mic source_properties=device.description=Microphone rate=48000 format=s16le channels=2 channel_map=front-left,front-right
+case $(pa get-default-source) in '' | *.monitor) pa set-default-source mic ;; esac
+
+# HDMI sink only while a display is connected: opening the DP port with
+# nothing attached leaves the ADSP's DP port stuck until reboot.
+# M is its module's number, empty without one, ? if PulseAudio did not answer
+hdmi() { L=$(pa list short modules) && M=$(echo "$L" | grep sink_name=hdmi | cut -f1 | head -n1) || M='?'; }
+hdmi
+i=0
+while :; do
+	if [ "$(cat /sys/class/drm/card*-DP-1/status 2>/dev/null | head -n1)" = connected ]; then
+		[ "$M" != '?' ] || hdmi
+		if [ -z "$M" ]; then
+			sleep 3
+			# Full scale: the TV has its own volume
+			pa load-module module-alsa-sink device=hw:0,2 sink_name=hdmi sink_properties=device.description=HDMI rate=48000 format=s16le channels=2 tsched=0 && pa set-sink-volume hdmi 100%
+			hdmi
+		fi
+	elif [ -n "$M" ]; then
+		[ "$M" != '?' ] || hdmi
+		case $M in '' | '?') ;; *) pa unload-module "$M"; hdmi ;; esac
+	fi
+	sleep 2
+	# Speakers that did not start: once a minute
+	i=$((i + 1)); [ -n "$S" ] || [ $((i % 30)) != 0 ] || { speakers 1 && S=1; }
+done
