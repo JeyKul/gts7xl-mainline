@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Fingerprint sensor spot
+Comment=Lights the under-display fingerprint sensor while it scans
+Exec=/usr/local/bin/gts7xl-fpspot
+OnlyShowIn=KDE;
+NoDisplay=true
+X-KDE-autostart-phase=1
