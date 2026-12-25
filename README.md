@@ -32,7 +32,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 |---|---|---|
 | Display: 2800x1752 AMOLED, S6TUUM3 | ✅ | Native DSC command mode driver; GNOME runs it at 120Hz (Mutter: 2800x1752@120 current, 2026-12-25), 60Hz available |
 | Backlight, brightness | ✅ | 0% kept readable (`min_brightness`), automatic brightness from the light sensor |
-| Touchscreen | ✅ | Multitouch |
+| Touchscreen | ✅ | Multitouch, 10 fingers (measured 2026-12-25) |
 | S Pen digitizer | ✅ | Position, pressure, hover, tilt (±63, about degrees; Linux sign convention) and side button confirmed; range fitted with `gts7xl-pen-calibrate` (3x3 targets, writes a udev hwdb entry); a few px of non-linear error at the bottom edge |
 | S Pen Bluetooth remote | ✅ | Built-in pen: charges on the rear (dock detection + charge commands, 0099), pairs by itself while docked (digitizer reset, pen-initiated pairing, as the Tab S9 Ultra mainline port does), button, air gestures and pointer mode through [Galaxy Companion](https://github.com/agcarbajo/galaxy-companion) (GNOME and KDE apps) |
 | Fingerprint reader (under display) | ✅ | Through fprintd (2026-12-25): enroll in Galaxy Companion or GNOME Settings, GNOME and KDE Plasma (lock screen included), sudo and polkit by fingerprint. Samsung's stock HAL and TA (securefp, legacy QSEECOM from a pre-bridged region) behind `gts7xl-fpbridge`, libfprint driver `gts7xl`, GNOME Shell extension `fpspot@gts7xl` lights the sensor above the charging port. Packaging and the kernel series are still WIP (`linux-patches/wip/fp-series`) |

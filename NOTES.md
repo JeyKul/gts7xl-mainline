@@ -2,6 +2,10 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25: multitouch measured
+
+- STM FTS (event3): 10 MT slots, X 0-2799, Y 0-1751, touch major 0-255, pressure 0-63. Live test: 10 simultaneous tracking IDs.
+
 ## 2026-12-25 night: USB Gadgets app (gadget/)
 
 - gts7xl-gadgetd (system D-Bus org.gts7xl.Gadget, polkit org.gts7xl.gadget.configure allow_active=yes) owns configfs g1: serial (acm.0), network (ncm.0), disk/CD-ROM (image fd from the caller; read-only unless the fd is rw: the kernel reopens /proc/<pid>/fd/N as root), HID pen/keyboard/mouse forwarders (evdev grab; the Book Cover keyboard is grabbed by Galaxy Companion, so its virtual keyboard is used), UAC2 (PulseAudio sees the gadget card by itself; gts7xl-uac2-bridge loops it to speakers and mic), MIDI, display.
