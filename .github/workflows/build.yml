@@ -59,6 +59,12 @@ jobs:
           update-ccache-symlinks
           echo /usr/lib/ccache >> "$GITHUB_PATH"
 
+      - name: Build the USB Gadgets app
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y libwayland-dev:arm64 liblz4-dev:arm64 \
+            libwayland-bin wayland-protocols
+          make -C gadget install DESTDIR="$PWD/rootfs/overlay"
+
       - name: Build the GNSS helpers
         # Bionic binaries, linked against stubs: the tablet supplies the real Android libraries
         run: make -C gnss install DESTDIR="$PWD/rootfs/overlay"
