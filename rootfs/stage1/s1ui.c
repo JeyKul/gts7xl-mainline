@@ -1382,38 +1382,186 @@ static void kmsg(const char *m)
 	}
 }
 
-static void draw_charger(int pct, const char *status, long ma, long mv, double bt, int dc, const char *note)
+/* TrueType text for the charging screen; the bitmap font stands in without it */
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#include "stb_truetype.h"
+
+static stbtt_fontinfo ttf;
+static int ttf_ok = -1;
+
+static int ttf_load(void)
+{
+	static const char *const paths[] = { "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+					     "/s1/usr/share/fonts/dejavu/DejaVuSans.ttf",
+					     "/usr/share/fonts/TTF/DejaVuSans.ttf" };
+	if (ttf_ok >= 0)
+		return ttf_ok;
+	ttf_ok = 0;
+	for (unsigned i = 0; i < sizeof(paths) / sizeof(*paths) && !ttf_ok; i++) {
+		FILE *f = fopen(paths[i], "rb");
+		if (!f)
+			continue;
+		fseek(f, 0, SEEK_END);
+		long n = ftell(f);
+		fseek(f, 0, SEEK_SET);
+		unsigned char *d = malloc(n);
+		if (d && fread(d, 1, n, f) == (size_t)n && stbtt_InitFont(&ttf, d, 0))
+			ttf_ok = 1;
+		fclose(f);
+	}
+	return ttf_ok;
+}
+
+static void blend(int x, int y, unsigned c, int a)
+{
+	if (x < 0 || y < 0 || x >= fbw || y >= fbh || a <= 0)
+		return;
+	unsigned *p = (unsigned *)(fb + y * stride) + x;
+	if (a >= 255) {
+		*p = c;
+		return;
+	}
+	unsigned o = *p, r = 0;
+	for (int sh = 0; sh < 24; sh += 8)
+		r |= ((((o >> sh) & 255) * (255 - a) + ((c >> sh) & 255) * a) / 255) << sh;
+	*p = r;
+}
+
+/* Width of s at pixel height px */
+static int ttf_width(const char *s, float px)
+{
+	float sc = stbtt_ScaleForPixelHeight(&ttf, px), w = 0;
+	for (; *s; s++) {
+		int adv, lsb;
+		stbtt_GetCodepointHMetrics(&ttf, (unsigned char)*s, &adv, &lsb);
+		w += adv * sc;
+		if (s[1])
+			w += stbtt_GetCodepointKernAdvance(&ttf, (unsigned char)s[0], (unsigned char)s[1]) * sc;
+	}
+	return (int)w;
+}
+
+/* Draw s with its baseline at y; returns the x after the last glyph */
+static int ttf_text(int x, int y, const char *s, float px, unsigned c)
+{
+	float sc = stbtt_ScaleForPixelHeight(&ttf, px), fx = x;
+	for (; *s; s++) {
+		int adv, lsb, w = 0, h = 0, xo = 0, yo = 0;
+		stbtt_GetCodepointHMetrics(&ttf, (unsigned char)*s, &adv, &lsb);
+		unsigned char *bm = stbtt_GetCodepointBitmapSubpixel(&ttf, sc, sc, fx - (int)fx, 0, (unsigned char)*s, &w, &h, &xo, &yo);
+		for (int j = 0; bm && j < h; j++)
+			for (int i = 0; i < w; i++)
+				blend((int)fx + xo + i, y + yo + j, c, bm[j * w + i]);
+		stbtt_FreeBitmap(bm, NULL);
+		fx += adv * sc;
+		if (s[1])
+			fx += stbtt_GetCodepointKernAdvance(&ttf, (unsigned char)s[0], (unsigned char)s[1]) * sc;
+	}
+	return (int)fx;
+}
+
+static void ttf_center(int y, const char *s, float px, unsigned c)
+{
+	ttf_text((fbw - ttf_width(s, px)) / 2, y, s, px, c);
+}
+
+/* Ring of radius r and width w, the first frac of it (clockwise from the top) in on */
+static void ring(int cx, int cy, float r, float w, float frac, unsigned on, unsigned off)
+{
+	int ext = (int)(r + w);
+	for (int y = cy - ext; y <= cy + ext; y++)
+		for (int x = cx - ext; x <= cx + ext; x++) {
+			float dx = x - cx + 0.5f, dy = y - cy + 0.5f;
+			float d = __builtin_sqrtf(dx * dx + dy * dy);
+			float cov = w / 2 - __builtin_fabsf(d - r) + 0.5f;
+			if (cov <= 0)
+				continue;
+			float ang = __builtin_atan2f(dx, -dy);	/* 0 at the top, clockwise */
+			if (ang < 0)
+				ang += 2 * 3.14159265f;
+			blend(x, y, ang < frac * 2 * 3.14159265f ? on : off, cov >= 1 ? 255 : (int)(cov * 255));
+		}
+}
+
+/* Lightning bolt, as on the stock fast-charging screen: a polygon, 4x4 supersampled */
+static void bolt(int cx, int cy, int h, unsigned c)
+{
+	static const float px[] = { 0.62f, 0.10f, 0.44f, 0.32f, 0.88f, 0.54f };
+	static const float py[] = { 0.00f, 0.58f, 0.58f, 1.00f, 0.40f, 0.40f };
+	int w = h * 0.9f, x0 = cx - w / 2, y0 = cy - h / 2;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			int hits = 0;
+			for (int sy = 0; sy < 4; sy++)
+				for (int sx = 0; sx < 4; sx++) {
+					float fx = (x + (sx + 0.5f) / 4) / h, fy = (y + (sy + 0.5f) / 4) / h;
+					int in = 0;
+					for (int i = 0, j = 5; i < 6; j = i++)
+						if ((py[i] > fy) != (py[j] > fy) &&
+						    fx < (px[j] - px[i]) * (fy - py[i]) / (py[j] - py[i]) + px[i])
+							in = !in;
+					hits += in;
+				}
+			blend(x0 + x, y0 + y, c, hits * 255 / 16);
+		}
+}
+
+#define TEAL 0x0ec6a4
+#define TRACK 0x3a3a3a
+#define GREY 0x9a9a9a
+
+/* mode: 0 normal, 1 fast (9 V PD), 2 super fast (PPS direct charging) */
+static void draw_charger(int pct, const char *status, long ma, long mv, double bt, int mode, const char *note)
 {
 	char l[96];
 	int full = !strcmp(status, "Full") || pct >= 100;
-	unsigned fill = pct < 15 ? WARN : full ? ACC : 0x3fbf6f;
-	int bw = 360, bh = 640, bx = (fbw - bw) / 2, by = fbh / 2 - bh / 2 - 220;
 
 	rect(0, 0, fbw, fbh, 0);
-	/* Battery: cap, outline, then the level */
-	rrect(bx + bw / 2 - 70, by - 46, 140, 60, 14, 0x707070);
-	rrect(bx, by, bw, bh, 40, 0x707070);
-	rrect(bx + 16, by + 16, bw - 32, bh - 32, 28, 0);
-	int lh = (bh - 48) * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100;
-	if (lh > 0)
-		rrect(bx + 24, by + bh - 24 - lh, bw - 48, lh, lh < 40 ? lh / 2 : 20, fill);
+	if (!ttf_load()) {
+		/* No font: the plain screen */
+		snprintf(l, sizeof(l), pct < 0 ? "--%%" : "%d%%", pct);
+		text_center(fbh / 2 - 300, l, FG, 14);
+		snprintf(l, sizeof(l), "%s %.2f A  %.2f V  %.0f C", full ? "Charged" : "Charging", ma / 1000.0, mv / 1000.0, bt);
+		text_center(fbh / 2, l, 0xc0c0c0, 4);
+		text_center(fbh - 200, note ? note : "Hold the power key to start", 0x808080, 3);
+		goto done;
+	}
+	int cx = fbw / 2, cy = fbh * 2 / 5;
+	float r = fbw * 0.21f;
+	ring(cx, cy, r, r * 0.12f, pct < 0 ? 0 : pct / 100.0f, pct < 15 && !full ? WARN : TEAL, TRACK);
 
-	if (pct < 0)
-		snprintf(l, sizeof(l), "--%%");
-	else
-		snprintf(l, sizeof(l), "%d%%", pct);
-	text_center(by + bh + 70, l, FG, 14);
+	/* Percentage in the ring, the sign smaller like the stock digits */
+	char num[8];
+	snprintf(num, sizeof(num), pct < 0 ? "--" : "%d", pct);
+	float big = r * 0.62f, small = big * 0.42f;
+	int wn = ttf_width(num, big), wp = ttf_width("%", small), x = cx - (wn + wp) / 2;
+	x = ttf_text(x, cy + (int)(big * 0.36f), num, big, FG);
+	ttf_text(x + 4, cy + (int)(big * 0.36f), "%", small, FG);
+
+	int y = cy + (int)(r * 1.12f) + 140;
 	if (mv <= 0)
-		snprintf(l, sizeof(l), "Charging, reading the battery...");
+		snprintf(l, sizeof(l), "Reading the battery...");
 	else if (full)
-		snprintf(l, sizeof(l), "Charged");
+		snprintf(l, sizeof(l), "Fully charged");
 	else if (ma > 0)
-		snprintf(l, sizeof(l), "%s %.2f A  %.2f V  %.0f C", dc ? "Fast charging" : "Charging",
-			 ma / 1000.0, mv / 1000.0, bt);
+		snprintf(l, sizeof(l), "%s", mode == 2 ? "Super fast charging" : mode ? "Fast charging" : "Charging");
 	else
-		snprintf(l, sizeof(l), "%s  %.2f V  %.0f C", status[0] ? status : "Not charging", mv / 1000.0, bt);
-	text_center(by + bh + 340, l, 0xc0c0c0, 4);
-	text_center(fbh - 200, note ? note : "Hold the power key to start", 0x808080, 3);
+		snprintf(l, sizeof(l), "%s", status[0] ? status : "Not charging");
+	if (mode && !full && ma > 0) {
+		int w = ttf_width(l, 64);
+		bolt((fbw - w) / 2 - 50, y - 22, 64, TEAL);
+		ttf_text((fbw - w) / 2 + 10, y, l, 64, FG);
+	} else {
+		ttf_center(y, l, 64, FG);
+	}
+	if (mv > 0) {
+		snprintf(l, sizeof(l), "%.2f A   %.2f V   %.0f\xb0" "C", ma / 1000.0, mv / 1000.0, bt);
+		/* stb_truetype takes code points; the degree sign is one byte here */
+		ttf_center(y + 90, l, 44, GREY);
+	}
+	ttf_center(fbh - 180, note ? note : "Hold the power key to start", 44, 0x707070);
+done:
 	present();
 	/* Test aid: S1UI_DUMP=<file> saves each frame as raw XRGB */
 	const char *dump = getenv("S1UI_DUMP");
@@ -1442,6 +1590,7 @@ static int charger(void)
 		int dc = read_long(DCHG "online", 0) == 1;
 		long vin = read_long(USBC "voltage_now", 5000000) / 1000;
 		double bt = zone_temp("batt-thermal"), ct = zone_temp("chg-thermal");
+		int mode = dc ? 2 : vin >= 9000;
 		read_str(CHG "status", status, sizeof(status));
 
 		/* Charge current: down at once, up in steps (the charger has no off switch) */
@@ -1464,7 +1613,7 @@ static int charger(void)
 		if (offline >= 3) {
 			kmsg("charger removed, powering off");
 			screen(1);
-			draw_charger(pct, status, ma, mv, bt, dc, "Charger removed, powering off");
+			draw_charger(pct, status, ma, mv, bt, mode, "Charger removed, powering off");
 			sleep(2);
 			sync();
 			reboot(RB_POWER_OFF);
@@ -1472,7 +1621,7 @@ static int charger(void)
 
 		if (now_s() < lit_until) {
 			screen(1);
-			draw_charger(pct, status, ma, mv, bt, dc, thermal_stopped ? "Too hot, charging paused" : NULL);
+			draw_charger(pct, status, ma, mv, bt, mode, thermal_stopped ? "Too hot, charging paused" : NULL);
 		} else {
 			screen(0);
 		}
@@ -1504,7 +1653,7 @@ static int charger(void)
 			if (pressed && now_s() - press_at >= 1.5) {
 				kmsg("power held, starting the system");
 				screen(1);
-				draw_charger(pct, status, ma, mv, bt, dc, "Starting...");
+				draw_charger(pct, status, ma, mv, bt, mode, "Starting...");
 				sync();
 				reboot(RB_AUTOBOOT);
 			}
@@ -1532,6 +1681,13 @@ int main(int argc, char **argv)
 		return stage2();
 	if (argc > 1 && !strcmp(argv[1], "--charger"))
 		return charger();
+	if (argc > 4 && !strcmp(argv[1], "--charger-preview")) {
+		/* Development aid: draw one frame off screen (see S1UI_DUMP) */
+		fbw = 1752; fbh = 2800; stride = fbw * 4; fb_size = stride * fbh;
+		fb = malloc(fb_size); scanout = malloc(fb_size);
+		draw_charger(atoi(argv[2]), "Charging", atol(argv[3]), 4012, 27.4, atoi(argv[4]), NULL);
+		return 0;
+	}
 	if (argc > 1 && !strcmp(argv[1], "--volup"))
 		return volup_held() ? 0 : 1;
 	if (argc > 2 && !strcmp(argv[1], "--unlock"))

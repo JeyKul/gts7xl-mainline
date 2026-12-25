@@ -39,7 +39,7 @@ def add(n):
     seen.append(n)
     for d in pk[n].get('D','').split():
         if not d.startswith('!'): add(re.split('[=<>~]',d)[0])
-for w in ('wpa_supplicant','iw','ca-certificates-bundle','btrfs-progs','cryptsetup'): add(w)
+for w in ('wpa_supplicant','iw','ca-certificates-bundle','btrfs-progs','cryptsetup','font-dejavu'): add(w)
 for n in seen: print(f"{n}-{pk[n]['V']}.apk")
 P
 while read -r p; do
@@ -48,6 +48,8 @@ while read -r p; do
 		--exclude='.pre-*' --exclude='.post-*' --exclude='.trigger' 2>/dev/null
 done < "$T/pkgs"
 rm -rf "$ROOT/s1/usr/share/apk" "$ROOT/s1/usr/lib/engines-3"
+# The charging screen draws with DejaVu Sans; the rest of the font package is not used
+find "$ROOT/s1/usr/share/fonts" -type f ! -name DejaVuSans.ttf -delete
 
 install -m755 "$HERE/fetch.sh" "$ROOT/s1/fetch.sh"
 # The clock never starts earlier than this, so HTTPS works before NTP answers
@@ -56,7 +58,7 @@ install -m755 "$HERE/s2start.sh" "$ROOT/s1/s2start.sh"
 install -m755 "$HERE/rescue.sh" "$ROOT/s1/rescue.sh"
 
 # Touch program
-"$CC" -static -Os -o "$ROOT/s1/s1ui" "$HERE/s1ui.c"
+"$CC" -static -Os -o "$ROOT/s1/s1ui" "$HERE/s1ui.c" -lm
 "$STRIP" "$ROOT/s1/s1ui"
 
 # Wi-Fi firmware
