@@ -1,0 +1,7 @@
+#%PAM-1.0
+# Admin prompts (GNOME's polkit dialog): fingerprint first, then the password.
+-auth      sufficient   pam_fprintd.so max-tries=3 timeout=15
+auth       include      system-auth
+account    include      system-auth
+password   include      system-auth
+session    include      system-auth

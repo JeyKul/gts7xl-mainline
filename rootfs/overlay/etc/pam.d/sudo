@@ -1,0 +1,8 @@
+#%PAM-1.0
+# Fingerprint first (gts7xl under-display sensor, via fprintd), then the password.
+# "-auth" skips the line quietly when pam_fprintd is not installed.
+-auth		sufficient	pam_fprintd.so max-tries=3 timeout=15
+auth		include		system-auth
+account		include		system-auth
+session		include		system-auth
+session		optional	pam_systemd.so class=none
