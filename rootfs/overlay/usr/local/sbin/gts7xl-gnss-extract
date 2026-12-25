@@ -11,6 +11,7 @@ import argparse, importlib.machinery, importlib.util, os, shutil, struct, sys, t
 
 FIRSTBOOT = os.environ.get('GTS7XL_FIRSTBOOT', '/usr/local/sbin/gts7xl-firstboot')
 OURS = '/usr/local/lib/gts7xl-gnss'
+UNAVAILABLE = '/var/lib/gts7xl-gnss.unavailable'
 ROOTS = ('apex/com.android.runtime/lib64/bionic', 'apex/com.android.runtime/lib64', 'system/lib64', 'vendor/lib64')
 
 
@@ -179,6 +180,15 @@ def main():
     except Exception as e:
         print('FAILED: %s' % e)
         shutil.rmtree(tmp, ignore_errors=True)
+        # The blobs are not on this tablet (e.g. super holds a custom Android
+        # without Broadcom's gpsd): retrying cannot help, and every attempt
+        # mounts vendor and system again (desktops announce each loop device)
+        if isinstance(e, FileNotFoundError):
+            # gts7xl-gnss.service is skipped while this exists; remove it after
+            # putting stock Samsung firmware back into super
+            with open(UNAVAILABLE, 'w') as f:
+                f.write('%s\n' % e)
+            return 78
         return 1
     shutil.rmtree(a.root, ignore_errors=True)
     os.rename(tmp, a.root)

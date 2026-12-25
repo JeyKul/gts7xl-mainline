@@ -7,7 +7,7 @@
 # when the bridge reports a finger, everything else goes dark and the sensor area
 # white. Touches come from the bridge (it watches the touchscreen), so this
 # overlay is "passive".
-import sys
+import re, subprocess, sys
 from PySide6.QtCore import QObject, QUrl, Slot, Property, Signal, QTimer
 from PySide6.QtGui import QGuiApplication, QRegion, QWindow
 from PySide6.QtNetwork import QLocalSocket
@@ -107,20 +107,34 @@ class Spot(QObject):
         self.changed.emit()
         self.update_mask()
 
+    def rotation(self):
+        # KScreen's rotation of the built-in panel: 1 none, 2 left, 4 inverted, 8 right
+        # (Qt's screen orientation and pixel ratio don't follow KWin's fractional scale)
+        try:
+            out = subprocess.run(['kscreen-doctor', '-o'], capture_output=True, text=True, timeout=3).stdout
+            out = re.sub(r'\x1b\[[0-9;]*m', '', out)
+            for block in out.split('Output:')[1:]:
+                if 'DSI' in block.split('\n')[0]:
+                    return int(re.search(r'Rotation:\s*(\d+)', block).group(1))
+        except (OSError, subprocess.SubprocessError, AttributeError, ValueError):
+            pass
+        return 1
+
     def place(self):
-        # Sensor centre in logical window coordinates, for the screen's rotation
-        scr = QGuiApplication.primaryScreen()
-        o = scr.orientation()
-        if o == scr.nativeOrientation() or o == QtLandscape:
-            x, y = SENSOR_X, SENSOR_Y
-        elif o == QtPortrait:               # port at the bottom
+        # Sensor centre in logical window coordinates, for the panel's rotation
+        if not self.win or not self.win.width():
+            return
+        r = self.rotation()
+        if r == 2:                          # left: port at the bottom
             x, y = PANEL_H - SENSOR_Y, SENSOR_X
-        elif o == QtInvLandscape:
+        elif r == 4:
             x, y = PANEL_W - SENSOR_X, PANEL_H - SENSOR_Y
-        else:                               # inverted portrait: port at the top
+        elif r == 8:                        # right: port at the top
             x, y = SENSOR_Y, PANEL_W - SENSOR_X
-        dpr = scr.devicePixelRatio()
-        self._x, self._y, self._d = x / dpr, y / dpr, SENSOR_D / dpr
+        else:
+            x, y = SENSOR_X, SENSOR_Y
+        k = max(self.win.width(), self.win.height()) / PANEL_W   # logical px per panel px
+        self._x, self._y, self._d = x * k, y * k, SENSOR_D * k
         self.changed.emit()
         self.update_mask()
 
@@ -146,13 +160,9 @@ class Spot(QObject):
 
 
 if __name__ == '__main__':
-    from PySide6.QtCore import Qt
-    QtLandscape, QtPortrait = Qt.ScreenOrientation.LandscapeOrientation, Qt.ScreenOrientation.PortraitOrientation
-    QtInvLandscape = Qt.ScreenOrientation.InvertedLandscapeOrientation
     app = QGuiApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     spot = Spot()
-    QGuiApplication.primaryScreen().orientationChanged.connect(lambda *_: spot.place())
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty('spot', spot)
     engine.loadData(QML.encode(), QUrl('gts7xl-fpspot.qml'))

@@ -1,6 +1,8 @@
 [Unit]
 Description=GNSS (GPS, GLONASS) for GeoClue, chip on only while in use
 After=local-fs.target
+# Written by gts7xl-gnss-extract when the Android blobs are not on this tablet
+ConditionPathExists=!/var/lib/gts7xl-gnss.unavailable
 
 [Service]
 # Built once from this tablet's own vendor and system partitions
@@ -8,6 +10,8 @@ ExecStartPre=/usr/local/sbin/gts7xl-gnss-extract --if-missing
 ExecStart=/usr/local/sbin/gts7xl-gnss
 Restart=on-failure
 RestartSec=5
+# 78: the Android blobs are missing, retrying cannot help
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=multi-user.target
