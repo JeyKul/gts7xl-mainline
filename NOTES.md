@@ -6,7 +6,9 @@ Short dated findings, newest first. Status lives in README.md.
 
 - Once: HDMI dock active, keyboard detached (only SW_TABLET_MODE changes, no SW_LID) -> internal panel black, KDE listed it, external went blue; KWin "Atomic commit failed: EBUSY", dmesg "enc35 frame done timeout", "_dpu_encoder_phys_cmd_wait_for_idle id:35 pp:0 kickoff timeout", "intf1 ctl start interrupt wait failed". Panel comes up (tcon ready) but cmd-mode kickoff never completes; stays dead even with DP disabled, until reboot.
 - After reboot not reproducible: DSI off/on and rotation with DP active, and keyboard detach, all fine. Next time: grab dmesg + /sys/kernel/debug/dri/2/state before touching anything.
-- USB3 through the dock: SS port stays RxDetect (only the hub's USB2 side, 05e3:0610), PS5169 0x40=0xf0 (DP2+USB3, rear) and its init table match stock exactly. Next: flip test (orientation), then QMP USB3 PCS status.
+- USB3 through the dock: cause found: sm8250-samsung-common.dtsi limits usb_1 to USB2 (qcom,select-utmi-as-pipe-clk, dwc3 without usb3-phy, high-speed); QMP usb_init is never called (DBG prints: usb_init_count 0). Both plug orientations fail the same; PS5169 regs and init table match stock.
+- Giving the USB3 PHY back (DT) hangs the boot silently before rootfs (twice; last_kmsg only has XBL/ABL, which exits normally; pstore never holds our console). GCC 0xf060 (USB3 prim pipe mux) reads 0 = PHY source as firmware leaves it, branch 0xf05c off; stock parks it on XO (2) until the PHY PLL locks and mainline gcc-sm8250 has no mux. Adding a phy-mux parked on XO did NOT fix the hang. dwc3-qcom as blacklisted module: QMP never probes (fw_devlink with dwc3), system still hangs ~30 s. Work saved on linux-74 branch wip-usb3-dec25. Tools: research/usb3-hang/peek (read-only /dev/mem; IO_STRICT_DEVMEM is off).
+- Next idea: keep dwc3 USB2-only in DT and bring the USB3 PHY up by hand, or find what downstream does first (dwc3-msm only powers the SS PHY on cable attach; Samsung QMP init table).
 
 ## 2026-12-25 late: fingerprint through fprintd, lock screen unlock works
 
