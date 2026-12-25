@@ -11,7 +11,8 @@ Samsung's stock HAL in the bionic chroot, TA securefp over the legacy QSEECOM pa
 - Samsung request() at fingerprint_device offset 208: 22 = optHbmInterrupt (2 = sensor area lit at HBM -> capture, 1 = finger up), 35 = update_TSP_Status. Stock flow: touch IC scrub 15 (down) -> SystemUI HBM circle -> request(22, 2); scrub 16 (up) -> request(22, 1).
 - Tested: preenroll challenge, gk enroll/verify, enroll -> after `req 22 2` acquired 10001..10006 and msg 3 (enrolling, 100 left), same as the stock 4.19 kernel. Lookup (APP_LOOKUP) still fails for our loads (keymaster64 from UEFI is found).
 - Bring-up: fingerprint/tools/fpup.sh (mounts, modules, fplegacy), fpsys.sh (small /sys with lcd/panel from lcd_id), fpon.py (sensor power + SE7 clock). samsung-gw9558-tz probe at boot races the QUP clocks (core_2x stuck): reloaded in fpup.sh.
-- Next: real finger: white spot at HBM over the sensor + touch down/up -> req 22 2/1; then authenticate, fprintd bridge.
+- REAL FINGER ENROLLED by the user (17 steps, postenroll 0, template in /var/lib/gts7xl-fp/biometrics/fp) and RECOGNIZED (auth: msg 5 with fid 1; other finger -> fid 0) with fingerprint/tools/fp-enroll-gui.py (FP_MODE=enroll|auth): GTK4 fullscreen, a touch away from the spot moves it (~/.config/gts7xl-fp-spot), touch on it -> backlight 2047 + req 22 2 after 90 ms, lift -> req 22 1. The gatekeeper handle does not survive a reboot: gkenroll + gkverify every enroll.
+- Next: fprintd bridge (PAM: GDM login, sudo, unlock), packaging (systemd units for fplegacy + chroot, region DT + gts7xl-qsee into the main series), APP_LOOKUP fix, gw9558 boot probe race.
 
 ## 2026-12-25 evening: fingerprint, securefp DOES load on this TZ
 
