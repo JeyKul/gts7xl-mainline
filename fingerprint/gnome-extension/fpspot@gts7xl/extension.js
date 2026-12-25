@@ -90,18 +90,20 @@ export default class FpSpot extends Extension {
 
     _ring() {
         const [x, y, d0] = this._sensor();
-        const d = Math.round(d0 * 1.3);
+        // A small fixed square over the sensor itself: where to put the finger
+        const d = Math.round(d0);
         this._spot.set_size(d, d);
         this._spot.set_position(Math.round(x - d / 2), Math.round(y - d / 2));
-        this._spot.style = `background-color: rgba(255,255,255,0.12); border: 3px solid rgba(255,255,255,0.75); border-radius: ${d / 2}px;`;
+        this._spot.style = 'background-color: rgba(255,255,255,0.10); border: 2px solid rgba(255,255,255,0.85); border-radius: 4px;';
         this._mask.hide();
         this._raise();
         this._spot.show();
     }
 
-    _lit(x, y) {
+    _lit() {
+        // Lit area fixed on the sensor, not on the finger
         const m = Main.layoutManager.primaryMonitor;
-        const [, , d0] = this._sensor();
+        const [x, y, d0] = this._sensor();
         const d = Math.round(d0 * 2.2);
         this._mask.set_position(m.x, m.y);
         this._mask.set_size(m.width, m.height);
@@ -133,24 +135,21 @@ export default class FpSpot extends Extension {
         if (!this._active)
             return Clutter.EVENT_PROPAGATE;
         const t = ev.type();
-        const seq = ev.get_event_sequence?.() ?? null;
         if (t === Clutter.EventType.TOUCH_BEGIN || t === Clutter.EventType.BUTTON_PRESS) {
             const [x, y] = ev.get_coords();
             const [sx, sy, d] = this._sensor();
             if (Math.hypot(x - sx, y - sy) > d * ZONE)
                 return Clutter.EVENT_PROPAGATE;
-            this._seq = seq ?? 'pointer';
-            this._lit(x, y);
+            // Sequences come back as new wrappers per event: track the touch by
+            // being in progress, the bridge ends it when the screen is released
+            this._seq = true;
+            this._lit();
             this._send('TOUCH DOWN');
             return Clutter.EVENT_STOP;
         }
         if (!this._seq)
             return Clutter.EVENT_PROPAGATE;
-        if ((seq ?? 'pointer') !== this._seq && t !== Clutter.EventType.BUTTON_RELEASE)
-            return Clutter.EVENT_PROPAGATE;
         if (t === Clutter.EventType.TOUCH_UPDATE || t === Clutter.EventType.MOTION) {
-            const [x, y] = ev.get_coords();
-            this._lit(x, y);
             return Clutter.EVENT_STOP;
         }
         if (t === Clutter.EventType.TOUCH_END || t === Clutter.EventType.TOUCH_CANCEL ||
@@ -169,8 +168,7 @@ export default class FpSpot extends Extension {
             this._ring();
         } else if (line === 'FINGER DOWN' && this._active && !this._seq) {
             // A touch the bridge saw and the stage did not (lock screen)
-            const [x, y] = this._sensor();
-            this._lit(x, y);
+            this._lit();
         } else if (line === 'FINGER UP' && this._active && !this._seq) {
             this._ring();
         } else if (line === 'ACTIVE 0') {

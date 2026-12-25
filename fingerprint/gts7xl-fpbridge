@@ -337,6 +337,10 @@ class Bridge:
                     continue
                 if typ == EV_KEY and code == BTN_TOUCH:
                     down = bool(val)
+                    # All fingers off the screen ends a capture, whoever started it
+                    if not down and self.finger:
+                        self.finger_up()
+                        continue
                     # An overlay that sees touches reports them itself; otherwise
                     # (lock screen, no GNOME) touches on the sensor count, any
                     # touch if its position is not learned yet
