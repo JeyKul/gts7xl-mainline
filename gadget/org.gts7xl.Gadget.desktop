@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=USB Gadgets
+Comment=Choose what the tablet is to a computer: pen tablet, keyboard, disk, sound card
+Exec=/usr/local/bin/gts7xl-gadget
+Icon=input-tablet
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=USB;gadget;pen;tablet;ISO;drawing;
+StartupNotify=true

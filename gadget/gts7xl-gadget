@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# USB Gadgets: choose what the Galaxy Tab S7+ is to a computer over USB.
+# Front end of gts7xl-gadgetd (org.gts7xl.Gadget on the system bus).
+import json, os, sys
+import gi
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+from gi.repository import Adw, Gio, GLib, Gtk
+
+NAME, PATH, IFACE = 'org.gts7xl.Gadget', '/org/gts7xl/Gadget', 'org.gts7xl.Gadget'
+
+SUBTITLES = {
+    'serial': 'A console for the computer (ttyACM)',
+    'network': 'Network link, tablet at 172.16.42.1',
+    'storage': 'Share a disk image or ISO; the computer can boot from it',
+    'pen': 'The S Pen draws on the computer, with pressure and tilt',
+    'keyboard': 'The Book Cover keyboard types on the computer',
+    'touchpad': 'The Book Cover touchpad moves the computer\'s pointer',
+    'audio': 'The tablet\'s speakers and microphones as a USB sound card',
+    'midi': 'A MIDI port for music software',
+}
+ICONS = {
+    'serial': 'utilities-terminal-symbolic', 'network': 'network-wired-symbolic',
+    'storage': 'drive-removable-media-symbolic', 'pen': 'input-tablet-symbolic',
+    'keyboard': 'input-keyboard-symbolic', 'touchpad': 'input-touchpad-symbolic',
+    'audio': 'audio-speakers-symbolic', 'midi': 'audio-x-generic-symbolic',
+}
+PROFILES = [
+    ('Drawing tablet', ['pen', 'keyboard', 'touchpad', 'network']),
+    ('Keyboard and touchpad', ['keyboard', 'touchpad', 'network']),
+    ('Development', ['serial', 'network']),
+    ('Sound card', ['audio', 'network']),
+    ('Charge only', []),
+]
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title='USB Gadgets', default_width=520, default_height=760)
+        self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+        self.state = None
+        self.updating = False
+
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        self.toast = Adw.ToastOverlay()
+        page = Adw.PreferencesPage()
+        self.toast.set_child(page)
+        tv.set_content(self.toast)
+        self.set_content(tv)
+
+        self.status = Adw.PreferencesGroup(title='Connection')
+        self.link = Adw.ActionRow(title='USB', subtitle='…')
+        self.link.add_prefix(Gtk.Image.new_from_icon_name('usb-symbolic' if Gtk.IconTheme.get_for_display(
+            self.get_display()).has_icon('usb-symbolic') else 'drive-removable-media-symbolic'))
+        self.status.add(self.link)
+        page.add(self.status)
+
+        prof = Adw.PreferencesGroup(title='Profiles')
+        box = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3,
+                          column_spacing=6, row_spacing=6)
+        for label, funcs in PROFILES:
+            b = Gtk.Button(label=label)
+            b.add_css_class('pill')
+            b.connect('clicked', lambda _b, f=funcs: self.set_functions(f))
+            box.append(b)
+        prof.add(box)
+        page.add(prof)
+
+        self.group = Adw.PreferencesGroup(title='Functions',
+                                          description='The computer sees the tablet re-plugged on every change.')
+        page.add(self.group)
+        self.rows = {}
+
+        self.disk = Adw.PreferencesGroup(title='Disk image')
+        self.disk_row = Adw.ActionRow(title='No image', subtitle='Pick a disk image or ISO to share')
+        self.cdrom = Gtk.Switch(valign=Gtk.Align.CENTER, tooltip_text='Present it as a CD-ROM drive (read-only)')
+        self.cdrom.set_active(True)
+        cd = Adw.ActionRow(title='As CD-ROM', subtitle='Read-only optical drive (for ISOs)')
+        cd.add_suffix(self.cdrom)
+        pick = Gtk.Button(label='Choose…', valign=Gtk.Align.CENTER)
+        pick.connect('clicked', self.choose)
+        self.eject = Gtk.Button(icon_name='media-eject-symbolic', valign=Gtk.Align.CENTER, tooltip_text='Eject')
+        self.eject.connect('clicked', lambda *_: self.call('EjectStorage', None))
+        self.disk_row.add_suffix(pick)
+        self.disk_row.add_suffix(self.eject)
+        self.disk.add(self.disk_row)
+        self.disk.add(cd)
+        page.add(self.disk)
+
+        self.bus.signal_subscribe(NAME, IFACE, 'Changed', PATH, None, Gio.DBusSignalFlags.NONE,
+                                  lambda *a: self.update(json.loads(a[5].unpack()[0])))
+        self.refresh()
+
+    def refresh(self):
+        try:
+            r = self.bus.call_sync(NAME, PATH, IFACE, 'GetState', None, GLib.VariantType('(s)'),
+                                   Gio.DBusCallFlags.NONE, 5000, None)
+            self.update(json.loads(r.unpack()[0]))
+        except GLib.Error as e:
+            self.link.set_subtitle(f'gts7xl-gadgetd is not running ({e.message})')
+
+    def update(self, st):
+        self.state = st
+        self.updating = True
+        for name, f in st['functions'].items():
+            if name == 'storage':
+                continue
+            if name not in self.rows:
+                row = Adw.SwitchRow(title=f['label'], subtitle=SUBTITLES.get(name, ''))
+                row.add_prefix(Gtk.Image.new_from_icon_name(ICONS.get(name, 'application-x-executable-symbolic')))
+                row.connect('notify::active', self.toggled, name)
+                self.group.add(row)
+                self.rows[name] = row
+            self.rows[name].set_active(f['enabled'])
+        self.updating = False
+
+        speed = {'super-speed-plus': '10 Gbit/s', 'super-speed': '5 Gbit/s', 'high-speed': '480 Mbit/s',
+                 'full-speed': '12 Mbit/s'}.get(st.get('speed'), '')
+        if st.get('data_role') == 'host':
+            text = 'The tablet is the host (a device is plugged into it)'
+        elif st.get('udc_state') == 'configured':
+            text = f'Connected to a computer, {speed}'
+        elif st.get('udc_state') in ('not attached', ''):
+            text = 'Not connected to a computer'
+        else:
+            text = st.get('udc_state', '')
+        self.link.set_subtitle(text)
+
+        s = st.get('storage')
+        self.disk_row.set_title(s['name'] if s else 'No image')
+        self.disk_row.set_subtitle(('Shared as CD-ROM' if s['cdrom'] else 'Shared as disk') if s
+                                   else 'Pick a disk image or ISO to share')
+        self.eject.set_sensitive(bool(s))
+
+    def enabled(self):
+        return [n for n, f in self.state['functions'].items() if f['enabled']]
+
+    def toggled(self, row, _pspec, name):
+        if self.updating or not self.state:
+            return
+        en = [n for n in self.enabled() if n != name]
+        if row.get_active():
+            en.append(name)
+        self.set_functions(en)
+
+    def set_functions(self, names):
+        keep = ['storage'] if self.state and self.state.get('storage') else []
+        self.call('SetFunctions', GLib.Variant('(as)', (list(names) + keep,)))
+
+    def call(self, method, params, fds=None):
+        def done(bus, res):
+            try:
+                bus.call_with_unix_fd_list_finish(res) if fds else bus.call_finish(res)
+            except GLib.Error as e:
+                self.toast.add_toast(Adw.Toast(title=GLib.dbus_error_strip_remote_error(e) or e.message))
+            self.refresh()
+        if fds:
+            self.bus.call_with_unix_fd_list(NAME, PATH, IFACE, method, params, None, Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION,
+                                            30000, fds, None, done)
+        else:
+            self.bus.call(NAME, PATH, IFACE, method, params, None, Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION,
+                          30000, None, done)
+
+    def choose(self, *_):
+        d = Gtk.FileDialog(title='Disk image to share')
+        flt = Gtk.FileFilter(name='Disk images')
+        for p in ('*.iso', '*.img', '*.raw', '*.bin'):
+            flt.add_pattern(p)
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(flt)
+        d.set_filters(store)
+
+        def picked(dlg, res):
+            try:
+                f = dlg.open_finish(res)
+            except GLib.Error:
+                return
+            path = f.get_path()
+            cdrom = self.cdrom.get_active()
+            try:
+                fd = os.open(path, os.O_RDONLY if cdrom else os.O_RDWR)
+            except OSError as e:
+                self.toast.add_toast(Adw.Toast(title=str(e)))
+                return
+            fdl = Gio.UnixFDList.new_from_array([fd])
+            self.call('SetStorage', GLib.Variant('(hsb)', (0, path, cdrom)), fdl)
+        d.open(self, None, picked)
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id='org.gts7xl.Gadget', flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_activate(self):
+        (self.props.active_window or Window(self)).present()
+
+
+if __name__ == '__main__':
+    sys.exit(App().run(sys.argv))

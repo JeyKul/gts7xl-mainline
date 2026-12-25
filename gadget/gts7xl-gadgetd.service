@@ -1,0 +1,13 @@
+[Unit]
+Description=Galaxy Tab S7+ USB gadget functions
+After=sys-kernel-config.mount
+ConditionPathIsDirectory=/sys/kernel/config/usb_gadget/g1
+
+[Service]
+Type=dbus
+BusName=org.gts7xl.Gadget
+ExecStart=/usr/local/sbin/gts7xl-gadgetd
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

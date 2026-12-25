@@ -1,0 +1,527 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""gts7xl-gadgetd: what the Galaxy Tab S7+ is to a PC over USB.
+
+Owns the configfs gadget g1 (set up by the initramfs) and switches its
+functions: serial console, network, a USB stick or CD-ROM from an image, a pen
+tablet (the Wacom digitizer as a HID pen), the Book Cover keyboard and touchpad
+as HID keyboard and mouse, a sound card, MIDI.
+
+D-Bus: org.gts7xl.Gadget on the system bus. Every call is checked against the
+polkit action org.gts7xl.gadget.configure (allowed for the active local session
+without a password). Images are passed as file descriptors the caller opened,
+so a caller can only share what it can read itself.
+"""
+import fcntl, json, os, select, signal, struct, sys, threading, time
+from gi.repository import Gio, GLib
+
+G = '/sys/kernel/config/usb_gadget/g1'
+CFG = G + '/configs/c.1'
+STATE = '/var/lib/gts7xl-gadget/state.json'
+BUS_NAME, PATH, IFACE = 'org.gts7xl.Gadget', '/org/gts7xl/Gadget', 'org.gts7xl.Gadget'
+ACTION = 'org.gts7xl.gadget.configure'
+
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
+EVIOCGRAB = 0x40044590
+EVIOCGABS = lambda a: (2 << 30) | (24 << 16) | (ord('E') << 8) | (0x40 + a)
+EVIOCGNAME = lambda n: (2 << 30) | (n << 16) | (ord('E') << 8) | 0x06
+
+
+def log(*a):
+    print('gadgetd:', *a, flush=True)
+
+
+def wr(path, val):
+    with open(path, 'w') as f:
+        f.write(val)
+
+
+def rd(path, default=''):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+# --- HID report descriptors ------------------------------------------------------
+
+# Pen: tip, barrel, eraser, invert, in-range; X, Y 0..32767 over the panel's
+# 272.7 x 170.6 mm; pressure 0..4095; tilt -64..63 degrees. 9 bytes, no ID.
+def pen_desc():
+    d = bytearray([
+        0x05, 0x0d, 0x09, 0x02, 0xa1, 0x01,
+        0x09, 0x20, 0xa1, 0x00,
+        0x09, 0x42, 0x09, 0x44, 0x09, 0x45, 0x09, 0x3c, 0x09, 0x32,
+        0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x05, 0x81, 0x02,
+        0x95, 0x03, 0x81, 0x03,
+        0x05, 0x01, 0x16, 0x00, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01,
+        0x55, 0x0e, 0x65, 0x11, 0x35, 0x00,          # unit: mm/10 (exp -2 of cm)
+        0x09, 0x30, 0x46, 0xa7, 0x0a, 0x81, 0x02,    # X 2727 = 272.7 mm
+        0x09, 0x31, 0x46, 0xaa, 0x06, 0x81, 0x02,    # Y 1706 = 170.6 mm
+        0x05, 0x0d, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x0f,
+        0x75, 0x10, 0x95, 0x01, 0x55, 0x00, 0x65, 0x00, 0x45, 0x00, 0x81, 0x02,
+        0x09, 0x3d, 0x09, 0x3e, 0x15, 0xc0, 0x25, 0x3f, 0x75, 0x08, 0x95, 0x02,
+        0x65, 0x14, 0x35, 0xc0, 0x45, 0x3f, 0x81, 0x02,
+        0xc0, 0xc0,
+    ])
+    return bytes(d)
+
+
+# Boot keyboard: modifiers, reserved, 6 keys; LED output report.
+KBD_DESC = bytes([
+    0x05, 0x01, 0x09, 0x06, 0xa1, 0x01,
+    0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x08, 0x81, 0x03,
+    0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,
+    0x95, 0x01, 0x75, 0x03, 0x91, 0x03,
+    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x26, 0xff, 0x00, 0x05, 0x07, 0x19, 0x00, 0x2a, 0xff, 0x00, 0x81, 0x00,
+    0xc0,
+])
+
+# Mouse: 3 buttons, X, Y, wheel, horizontal wheel (all relative, 8 bit).
+MOUSE_DESC = bytes([
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x03, 0x81, 0x02,
+    0x75, 0x05, 0x95, 0x01, 0x81, 0x03,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06,
+    0x05, 0x0c, 0x0a, 0x38, 0x02, 0x95, 0x01, 0x81, 0x06,
+    0xc0, 0xc0,
+])
+
+# Linux key code -> HID usage (keyboard page)
+KEYMAP = {
+    1: 0x29, 2: 0x1e, 3: 0x1f, 4: 0x20, 5: 0x21, 6: 0x22, 7: 0x23, 8: 0x24, 9: 0x25, 10: 0x26, 11: 0x27,
+    12: 0x2d, 13: 0x2e, 14: 0x2a, 15: 0x2b, 16: 0x14, 17: 0x1a, 18: 0x08, 19: 0x15, 20: 0x17, 21: 0x1c,
+    22: 0x18, 23: 0x0c, 24: 0x12, 25: 0x13, 26: 0x2f, 27: 0x30, 28: 0x28, 30: 0x04, 31: 0x16, 32: 0x07,
+    33: 0x09, 34: 0x0a, 35: 0x0b, 36: 0x0d, 37: 0x0e, 38: 0x0f, 39: 0x33, 40: 0x34, 41: 0x35, 43: 0x31,
+    44: 0x1d, 45: 0x1b, 46: 0x06, 47: 0x19, 48: 0x05, 49: 0x11, 50: 0x10, 51: 0x36, 52: 0x37, 53: 0x38,
+    55: 0x55, 57: 0x2c, 58: 0x39, 59: 0x3a, 60: 0x3b, 61: 0x3c, 62: 0x3d, 63: 0x3e, 64: 0x3f, 65: 0x40,
+    66: 0x41, 67: 0x42, 68: 0x43, 86: 0x64, 87: 0x44, 88: 0x45, 99: 0x46, 102: 0x4a, 103: 0x52,
+    104: 0x4b, 105: 0x50, 106: 0x4f, 107: 0x4d, 108: 0x51, 109: 0x4e, 110: 0x49, 111: 0x4c, 113: 0x7f,
+    114: 0x81, 115: 0x80, 119: 0x48, 127: 0x65,
+}
+MODS = {29: 0x01, 42: 0x02, 56: 0x04, 125: 0x08, 97: 0x10, 54: 0x20, 100: 0x40, 126: 0x80}
+
+
+# --- input forwarding ------------------------------------------------------------
+
+def find_input(name):
+    for e in sorted(os.listdir('/sys/class/input')):
+        if e.startswith('event') and rd(f'/sys/class/input/{e}/device/name') == name:
+            return '/dev/input/' + e
+    return None
+
+
+def hidg_path(func):
+    dev = rd(f'{G}/functions/{func}/dev')
+    if not dev:
+        return None
+    for line in rd(f'/sys/dev/char/{dev}/uevent').splitlines():
+        if line.startswith('DEVNAME='):
+            return '/dev/' + line[8:]
+    return None
+
+
+class Forwarder(threading.Thread):
+    """evdev device -> /dev/hidgN, grabbed so the tablet's desktop ignores it."""
+
+    def __init__(self, input_name, func):
+        super().__init__(daemon=True)
+        self.input_name, self.func = input_name, func
+        self.stop = threading.Event()
+        self.fd = self.out = None
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                self.loop()
+            except OSError as e:
+                log(self.func, 'forwarder:', e)
+            self.close()
+            self.stop.wait(1)
+
+    def close(self):
+        for f in (self.fd, self.out):
+            if f is not None:
+                try:
+                    os.close(f)
+                except OSError:
+                    pass
+        self.fd = self.out = None
+
+    def open(self):
+        hid = hidg_path(self.func)
+        if not hid:
+            raise OSError(f'no {self.func}')
+        # The first device we can grab: Galaxy Companion grabs the Book Cover
+        # keyboard and re-emits it (remapped) as its virtual keyboard.
+        names = [self.input_name] if isinstance(self.input_name, str) else self.input_name
+        for name in names:
+            path = find_input(name)
+            if not path:
+                continue
+            fd = os.open(path, os.O_RDONLY)
+            try:
+                fcntl.ioctl(fd, EVIOCGRAB, 1)
+            except OSError:
+                os.close(fd)
+                continue
+            self.fd = fd
+            break
+        else:
+            raise OSError(f'nothing to grab among {names}')
+        self.out = os.open(hid, os.O_WRONLY | os.O_NONBLOCK)
+        log(self.func, 'forwarding', path, '->', hid)
+
+    def send(self, report):
+        try:
+            os.write(self.out, report)
+        except BlockingIOError:
+            pass        # host not polling (suspended, not configured): drop
+        except OSError as e:
+            if e.errno != 108:  # ESHUTDOWN: not connected
+                raise
+
+    def loop(self):
+        self.open()
+        self.setup()
+        while not self.stop.is_set():
+            r, _, _ = select.select([self.fd], [], [], 0.5)
+            if not r:
+                continue
+            data = os.read(self.fd, 24 * 64)
+            for i in range(0, len(data) - 23, 24):
+                _, _, t, c, v = struct.unpack('llHHi', data[i:i + 24])
+                self.event(t, c, v)
+
+    def setup(self):
+        pass
+
+
+class PenForwarder(Forwarder):
+    def setup(self):
+        self.rng = {}
+        for a in (0, 1, 0x18):
+            b = bytearray(24)
+            fcntl.ioctl(self.fd, EVIOCGABS(a), b)
+            self.rng[a] = struct.unpack('6i', b)[1:3]
+        self.x = self.y = self.p = self.tx = self.ty = 0
+        self.tip = self.barrel = self.eraser = self.inrange = False
+
+    def scale(self, a, v, top):
+        lo, hi = self.rng[a]
+        return max(0, min(top, (v - lo) * top // max(1, hi - lo)))
+
+    def event(self, t, c, v):
+        if t == EV_ABS:
+            if c == 0: self.x = self.scale(0, v, 32767)
+            elif c == 1: self.y = self.scale(1, v, 32767)
+            elif c == 0x18: self.p = self.scale(0x18, v, 4095)
+            elif c == 0x1a: self.tx = max(-64, min(63, v))
+            elif c == 0x1b: self.ty = max(-64, min(63, v))
+        elif t == EV_KEY:
+            if c == 0x14a: self.tip = bool(v)                   # BTN_TOUCH
+            elif c == 0x14b: self.barrel = bool(v)              # BTN_STYLUS
+            elif c == 0x140: self.inrange = bool(v)             # BTN_TOOL_PEN
+            elif c == 0x141: self.eraser = self.inrange = bool(v)  # BTN_TOOL_RUBBER
+        elif t == EV_SYN and c == 0:
+            b = (self.tip and not self.eraser) | self.barrel << 1 | \
+                (self.tip and self.eraser) << 2 | self.eraser << 3 | self.inrange << 4
+            self.send(struct.pack('<BHHHbb', b, self.x, self.y,
+                                  self.p if self.tip else 0, self.tx, self.ty))
+
+
+class KbdForwarder(Forwarder):
+    def setup(self):
+        self.mods, self.keys = 0, []
+
+    def event(self, t, c, v):
+        if t != EV_KEY or v == 2:
+            return
+        if c in MODS:
+            self.mods = self.mods | MODS[c] if v else self.mods & ~MODS[c]
+        elif c in KEYMAP:
+            u = KEYMAP[c]
+            if v and u not in self.keys:
+                self.keys.append(u)
+            elif not v and u in self.keys:
+                self.keys.remove(u)
+        else:
+            return
+        k = (self.keys + [0] * 6)[:6]
+        self.send(bytes([self.mods, 0] + k))
+
+
+class MouseForwarder(Forwarder):
+    """Book Cover touchpad (absolute, multitouch) -> relative HID mouse."""
+
+    def setup(self):
+        self.btn = 0
+        self.last = None
+        self.cur = [None, None]
+        self.fingers = 0
+        self.dx = self.dy = self.wheel = self.hwheel = 0
+
+    def event(self, t, c, v):
+        if t == EV_KEY:
+            if c == 0x110: self.btn = self.btn | 1 if v else self.btn & ~1   # BTN_LEFT
+            elif c == 0x111: self.btn = self.btn | 2 if v else self.btn & ~2
+            elif c == 0x14a and not v: self.last = None                       # BTN_TOUCH up
+            elif c == 0x145: self.fingers = 1 if v else self.fingers          # BTN_TOOL_FINGER
+            elif c == 0x14d: self.fingers = 2 if v else 1                     # BTN_TOOL_DOUBLETAP
+        elif t == EV_ABS and c in (0, 1):
+            self.cur[c] = v
+        elif t == EV_REL:
+            if c == 0: self.dx += v
+            elif c == 1: self.dy += v
+        elif t == EV_SYN and c == 0:
+            if None not in self.cur:
+                if self.last:
+                    ddx, ddy = self.cur[0] - self.last[0], self.cur[1] - self.last[1]
+                    if self.fingers >= 2:
+                        self.wheel -= ddy // 8
+                        self.hwheel += ddx // 8
+                    else:
+                        self.dx += ddx // 2
+                        self.dy += ddy // 2
+                self.last = list(self.cur)
+            clamp = lambda n: max(-127, min(127, n))
+            self.send(struct.pack('<Bbbbb', self.btn, clamp(self.dx), clamp(self.dy),
+                                  clamp(self.wheel), clamp(self.hwheel)))
+            self.dx = self.dy = self.wheel = self.hwheel = 0
+
+
+# --- the gadget ------------------------------------------------------------------
+
+FUNCS = {
+    # name: (configfs function, label)
+    'serial': ('acm.0', 'Serial console'),
+    'network': ('ncm.0', 'Network'),
+    'storage': ('mass_storage.disk', 'USB stick / CD-ROM'),
+    'pen': ('hid.pen', 'Pen tablet'),
+    'keyboard': ('hid.kbd', 'Keyboard'),
+    'touchpad': ('hid.mouse', 'Touchpad as mouse'),
+    'audio': ('uac2.audio', 'Sound card'),
+    'midi': ('midi.midi', 'MIDI'),
+}
+HID = {
+    'hid.pen': (0, 0, 9, pen_desc(), 'Wacom W90xx Pen', PenForwarder),
+    'hid.kbd': (1, 1, 8, KBD_DESC, ('Samsung Book Cover Keyboard', 'Galaxy Companion virtual keyboard'),
+                KbdForwarder),
+    'hid.mouse': (1, 2, 5, MOUSE_DESC, 'Samsung Book Cover Touchpad', MouseForwarder),
+}
+MODULES = {'uac2.audio': 'usb_f_uac2', 'midi.midi': 'usb_f_midi'}
+
+
+class Gadget:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.enabled = ['serial', 'network']
+        self.storage = None         # (fd, name, cdrom)
+        self.fwd = {}
+        self.load()
+
+    def load(self):
+        try:
+            s = json.load(open(STATE))
+            self.enabled = [f for f in s.get('enabled', self.enabled) if f in FUNCS and f != 'storage']
+        except (OSError, ValueError):
+            pass
+
+    def save(self):
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        json.dump({'enabled': [f for f in self.enabled if f != 'storage']}, open(STATE, 'w'))
+
+    def udc(self):
+        u = os.listdir('/sys/class/udc')
+        return u[0] if u else ''
+
+    def make(self, func):
+        p = f'{G}/functions/{func}'
+        if func in MODULES:
+            os.system(f'modprobe {MODULES[func]} 2>/dev/null')
+        if os.path.isdir(p):
+            return
+        os.mkdir(p)
+        if func in HID:
+            proto, sub, rlen, desc, *_ = HID[func]
+            wr(p + '/protocol', str(proto))
+            wr(p + '/subclass', str(sub))
+            wr(p + '/report_length', str(rlen))
+            with open(p + '/report_desc', 'wb') as f:
+                f.write(desc)
+        elif func == 'uac2.audio':
+            # Tablet speakers for the PC (playback from the host) and the mics back
+            for k, v in (('p_chmask', '3'), ('c_chmask', '3'), ('p_srate', '48000'),
+                         ('c_srate', '48000'), ('p_ssize', '2'), ('c_ssize', '2'),
+                         ('function_name', 'Galaxy Tab S7+')):
+                try:
+                    wr(f'{p}/{k}', v)
+                except OSError:
+                    pass
+        elif func == 'mass_storage.disk':
+            wr(p + '/stall', '1')
+
+    def apply(self, enabled, storage=None):
+        with self.lock:
+            for f in self.fwd.values():
+                f.stop.set()
+            self.fwd = {}
+            udc = self.udc()
+            if rd(G + '/UDC'):
+                wr(G + '/UDC', '')
+            for l in os.listdir(CFG):
+                if os.path.islink(f'{CFG}/{l}'):
+                    os.unlink(f'{CFG}/{l}')
+            if storage is not None:
+                if self.storage:
+                    os.close(self.storage[0])
+                self.storage = storage or None
+            self.enabled = [f for f in enabled if f in FUNCS]
+            if 'storage' in self.enabled and not self.storage:
+                self.enabled.remove('storage')
+            for name in self.enabled:
+                func = FUNCS[name][0]
+                self.make(func)
+                if func == 'mass_storage.disk':
+                    lun = f'{G}/functions/{func}/lun.0'
+                    wr(lun + '/file', '')
+                    fd, label, cdrom = self.storage
+                    wr(lun + '/cdrom', '1' if cdrom else '0')
+                    wr(lun + '/ro', '0' if cdrom is False else '1')
+                    wr(lun + '/removable', '1')
+                    wr(lun + '/inquiry_string', ('GTS7XL  CD-ROM          ' if cdrom else 'GTS7XL  Disk            ')[:28])
+                    wr(lun + '/file', f'/proc/{os.getpid()}/fd/{fd}')
+                os.symlink(f'{G}/functions/{func}', f'{CFG}/{func}')
+            wr(CFG + '/strings/0x409/configuration', '+'.join(self.enabled) or 'none')
+            wr(G + '/strings/0x409/manufacturer', 'Samsung')
+            wr(G + '/strings/0x409/product', 'Galaxy Tab S7+ (Linux)')
+            if self.enabled and udc:
+                wr(G + '/UDC', udc)
+            for name in self.enabled:
+                func = FUNCS[name][0]
+                if func in HID:
+                    fw = HID[func][5](HID[func][4], func)
+                    fw.start()
+                    self.fwd[func] = fw
+            self.save()
+            log('functions:', ', '.join(self.enabled) or 'none', 'udc', udc or '-')
+
+    def state(self):
+        port = '/sys/class/typec/port0'
+        sel = lambda p: (rd(p).split('[')[1].split(']')[0] if '[' in rd(p) else rd(p))
+        udc = self.udc()
+        return {
+            'functions': {k: {'label': v[1], 'enabled': k in self.enabled} for k, v in FUNCS.items()},
+            'storage': {'name': self.storage[1], 'cdrom': bool(self.storage[2]),
+                        'readonly': self.storage[2] is not False} if self.storage else None,
+            'udc': udc,
+            'udc_state': rd(f'/sys/class/udc/{udc}/state') if udc else '',
+            'speed': rd(f'/sys/class/udc/{udc}/current_speed') if udc else '',
+            'data_role': sel(port + '/data_role'),
+            'power_role': sel(port + '/power_role'),
+        }
+
+
+# --- D-Bus -----------------------------------------------------------------------
+
+XML = '''<node><interface name="org.gts7xl.Gadget">
+  <method name="GetState"><arg type="s" direction="out"/></method>
+  <method name="SetFunctions"><arg name="names" type="as" direction="in"/></method>
+  <method name="SetStorage">
+    <arg name="image" type="h" direction="in"/><arg name="name" type="s" direction="in"/>
+    <arg name="cdrom" type="b" direction="in"/>
+  </method>
+  <method name="EjectStorage"/>
+  <signal name="Changed"><arg type="s"/></signal>
+</interface></node>'''
+
+
+class Service:
+    def __init__(self, conn, gadget):
+        self.conn, self.g = conn, gadget
+        node = Gio.DBusNodeInfo.new_for_xml(XML)
+        conn.register_object(PATH, node.interfaces[0], self.call, None, None)
+        self.last = None
+        GLib.timeout_add_seconds(1, self.poll)
+
+    def authorized(self, sender):
+        subject = ('system-bus-name', {'name': GLib.Variant('s', sender)})
+        try:
+            r = self.conn.call_sync('org.freedesktop.PolicyKit1', '/org/freedesktop/PolicyKit1/Authority',
+                                    'org.freedesktop.PolicyKit1.Authority', 'CheckAuthorization',
+                                    GLib.Variant('((sa{sv})sa{ss}us)', (subject, ACTION, {}, 1, '')),
+                                    GLib.VariantType('((bba{ss}))'), Gio.DBusCallFlags.NONE, 30000, None)
+            return r.unpack()[0][0]
+        except GLib.Error as e:
+            log('polkit:', e.message)
+            return False
+
+    def call(self, conn, sender, path, iface, method, params, inv):
+        try:
+            if method == 'GetState':
+                return inv.return_value(GLib.Variant('(s)', (json.dumps(self.g.state()),)))
+            if not self.authorized(sender):
+                return inv.return_dbus_error('org.gts7xl.Gadget.NotAuthorized', 'not authorized')
+            if method == 'SetFunctions':
+                self.g.apply(list(params.unpack()[0]))
+            elif method == 'SetStorage':
+                idx, name, cdrom = params.unpack()
+                fdl = inv.get_message().get_unix_fd_list()
+                fd = os.dup(fdl.get(idx))
+                # The kernel reopens the image by path, as root: only what the
+                # caller's own descriptor allows. Read-only unless opened rw.
+                import stat
+                st = os.fstat(fd)
+                if not (stat.S_ISREG(st.st_mode) or stat.S_ISBLK(st.st_mode)):
+                    os.close(fd)
+                    raise ValueError('not a file or block device')
+                if (fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE) != os.O_RDWR:
+                    cdrom = cdrom or None   # None: a read-only disk
+                en = list(self.g.enabled)
+                if 'storage' not in en:
+                    en.append('storage')
+                self.g.apply(en, (fd, os.path.basename(name), cdrom))
+            elif method == 'EjectStorage':
+                self.g.apply([f for f in self.g.enabled if f != 'storage'], False)
+            inv.return_value(None)
+            self.poll()
+        except Exception as e:
+            log(method, 'failed:', e)
+            inv.return_dbus_error('org.gts7xl.Gadget.Failed', str(e))
+
+    def poll(self):
+        s = json.dumps(self.g.state())
+        if s != self.last:
+            self.last = s
+            self.conn.emit_signal(None, PATH, IFACE, 'Changed', GLib.Variant('(s)', (s,)))
+        return True
+
+
+def main():
+    if not os.path.isdir(G):
+        log('no gadget', G)
+        sys.exit(1)
+    gadget = Gadget()
+    gadget.apply(gadget.enabled)
+    loop = GLib.MainLoop()
+
+    def acquired(conn, name):
+        Service(conn, gadget)
+        log('on the bus as', name)
+
+    Gio.bus_own_name(Gio.BusType.SYSTEM, BUS_NAME, Gio.BusNameOwnerFlags.NONE,
+                     acquired, None, lambda *a: loop.quit())
+    try:
+        from gi.repository import GLibUnix
+        add = GLibUnix.signal_add
+    except ImportError:
+        add = GLib.unix_signal_add
+    for s in (signal.SIGTERM, signal.SIGINT):
+        add(GLib.PRIORITY_DEFAULT, s, loop.quit)
+    loop.run()
+
+
+if __name__ == '__main__':
+    main()
