@@ -2,6 +2,13 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25 night: USB Gadgets app (gadget/)
+
+- gts7xl-gadgetd (system D-Bus org.gts7xl.Gadget, polkit org.gts7xl.gadget.configure allow_active=yes) owns configfs g1: serial (acm.0), network (ncm.0), disk/CD-ROM (image fd from the caller; read-only unless the fd is rw: the kernel reopens /proc/<pid>/fd/N as root), HID pen/keyboard/mouse forwarders (evdev grab; the Book Cover keyboard is grabbed by Galaxy Companion, so its virtual keyboard is used), UAC2 (PulseAudio sees the gadget card by itself; gts7xl-uac2-bridge loops it to speakers and mic), MIDI, display.
+- Display = GUD device on FunctionFS (gadget/gud/gts7xl-gud.c); PC needs the mainline gud driver, VID:PID 1d50:614d. Works (KDE PC: USB-1 2800x1752 scale 2), but KWin sends full frames for a secondary-GPU output (7 MB LZ4 each): fine for drawing, not video. FunctionFS reads in 1 MB chunks (big reads fail). After an xdg unmap a fresh initial commit + configure is needed before attaching (else protocol error 3).
+- Leave pen/display modes: pen hovering in the native top-right corner 0.6 s, double click of the side button while hovering, or four fingers held 0.8 s (overlay / viewer call GiveBack). Drawing tablet mode shows a dark overlay with a hint.
+- Gotchas: a mount does not trigger systemd path units (the daemon starts the user services itself); GDK/Clutter touch sequences are new wrappers per event (count, don't compare).
+
 ## 2026-12-25 night: DP with the tablet powering the hub (0111)
 
 - Cause of "as source the firmware never discovers / mailbox stops answering": mainline max77705_charger's AICL handler loops (lower CHGIN_LIM, msleep, until AICL OK) and never ends without an input, e.g. while boosting OTG VBUS. It runs nested in the MAX77705 top IRQ thread (irq/164-max77705 stuck in D in max77705_aicl_irq), so no MAX77705 interrupt was delivered while sourcing: no APCmdRes (mailbox "timeouts" with the reply sitting in 0x51), no VDM events, no detach. INTB (PM8150L gpio11) stayed low, INTSRC 0x08 pending.

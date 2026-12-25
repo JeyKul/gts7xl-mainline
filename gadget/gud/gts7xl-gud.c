@@ -27,6 +27,7 @@
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/functionfs.h>
@@ -463,6 +464,11 @@ static struct wl_compositor *comp;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm;
 static struct wp_viewporter *vporter;
+static struct wl_seat *seat;
+static struct wl_touch *touch;
+static int fingers;
+static double four_since;	/* when the 4th finger came down, 0 if not */
+static int hinted;
 static struct wl_surface *surf;
 static struct xdg_surface *xsurf;
 static struct xdg_toplevel *top;
@@ -581,6 +587,12 @@ static void present(void)
 	b->busy = 1;
 	wl_surface_commit(surf);
 	mapped = 1;
+	if (!hinted) {
+		hinted = 1;
+		if (system("notify-send -a 'USB Gadgets' -i video-display 'Second display' "
+			   "'To leave: hover the pen in the top-right corner, or hold four fingers on the screen.' &"))
+			;
+	}
 }
 
 static void frame_done(void *data, struct wl_callback *cb, uint32_t t)
@@ -613,6 +625,60 @@ static void top_bounds(void *data, struct xdg_toplevel *t, int32_t w, int32_t h)
 static void top_caps(void *data, struct xdg_toplevel *t, struct wl_array *c) { }
 static const struct xdg_toplevel_listener top_listener = { top_configure, top_close, top_bounds, top_caps };
 
+/* Four fingers held for a moment: hand the tablet back (gts7xl-gadgetd) */
+static double now_s(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static void t_down(void *d, struct wl_touch *t, uint32_t serial, uint32_t time, struct wl_surface *s,
+		   int32_t id, wl_fixed_t x, wl_fixed_t y)
+{
+	if (++fingers == 4)
+		four_since = now_s();
+}
+static void t_up(void *d, struct wl_touch *t, uint32_t serial, uint32_t time, int32_t id)
+{
+	if (fingers > 0 && --fingers < 4)
+		four_since = 0;
+}
+static void t_motion(void *d, struct wl_touch *t, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y) { }
+static void t_frame(void *d, struct wl_touch *t) { }
+static void t_cancel(void *d, struct wl_touch *t)
+{
+	fingers = 0;
+	four_since = 0;
+}
+static void t_shape(void *d, struct wl_touch *t, int32_t id, wl_fixed_t ma, wl_fixed_t mi) { }
+static void t_orient(void *d, struct wl_touch *t, int32_t id, wl_fixed_t o) { }
+static const struct wl_touch_listener touch_listener = {
+	t_down, t_up, t_motion, t_frame, t_cancel, t_shape, t_orient,
+};
+
+static void seat_caps(void *d, struct wl_seat *s, uint32_t caps)
+{
+	if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !touch) {
+		touch = wl_seat_get_touch(s);
+		wl_touch_add_listener(touch, &touch_listener, NULL);
+	}
+}
+static void seat_name(void *d, struct wl_seat *s, const char *n) { }
+static const struct wl_seat_listener seat_listener = { seat_caps, seat_name };
+
+static void check_fingers(void)
+{
+	if (four_since && now_s() - four_since > 0.8) {
+		four_since = 0;
+		fprintf(stderr, "gts7xl-gud: four fingers, giving the tablet back\n");
+		if (system("busctl --system call org.gts7xl.Gadget /org/gts7xl/Gadget "
+			   "org.gts7xl.Gadget GiveBack >/dev/null 2>&1 &"))
+			;
+	}
+}
+
 static void wm_ping(void *data, struct xdg_wm_base *w, uint32_t serial)
 {
 	xdg_wm_base_pong(w, serial);
@@ -628,8 +694,12 @@ static void reg_global(void *data, struct wl_registry *r, uint32_t name, const c
 	else if (!strcmp(iface, xdg_wm_base_interface.name)) {
 		wm = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(wm, &wm_listener, NULL);
-	} else if (!strcmp(iface, wp_viewporter_interface.name))
+	} else if (!strcmp(iface, wp_viewporter_interface.name)) {
 		vporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+	} else if (!strcmp(iface, wl_seat_interface.name) && !seat) {
+		seat = wl_registry_bind(r, name, &wl_seat_interface, 5);
+		wl_seat_add_listener(seat, &seat_listener, NULL);
+	}
 }
 static void reg_remove(void *data, struct wl_registry *r, uint32_t name) { }
 static const struct wl_registry_listener reg_listener = { reg_global, reg_remove };
@@ -683,7 +753,7 @@ int main(int argc, char **argv)
 		while (wl_display_prepare_read(dpy) != 0)
 			wl_display_dispatch_pending(dpy);
 		wl_display_flush(dpy);
-		if (poll(p, 2, -1) < 0 && errno != EINTR) {
+		if (poll(p, 2, four_since ? 100 : -1) < 0 && errno != EINTR) {
 			wl_display_cancel_read(dpy);
 			return 1;
 		}
@@ -694,6 +764,7 @@ int main(int argc, char **argv)
 			wl_display_cancel_read(dpy);
 		}
 		wl_display_dispatch_pending(dpy);
+		check_fingers();
 		if (p[1].revents & POLLIN) {
 			if (read(wake_fd, &v, sizeof(v)) < 0)
 				;

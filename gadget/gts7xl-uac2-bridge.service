@@ -1,0 +1,9 @@
+[Unit]
+Description=Tablet as a USB sound card: loop the gadget audio to speakers and microphones
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/gts7xl-uac2-bridge start
+ExecStop=/usr/local/bin/gts7xl-uac2-bridge stop

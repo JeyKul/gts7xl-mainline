@@ -1,0 +1,31 @@
+#!/bin/sh
+# Sound card mode: what the computer plays comes out of the tablet's speakers,
+# the tablet's microphones go to the computer. PulseAudio already has the USB
+# gadget card (UAC2 on a600000.usb); this loops it to the default sink/source.
+#   gts7xl-uac2-bridge start | stop
+S="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gts7xl-uac2-bridge.modules"
+
+find_dev() {	# sinks|sources -> name of the gadget's device
+	for i in $(seq 1 20); do
+		n=$(pactl list short "$1" | awk '$2 ~ /a600000\.usb/ && $2 !~ /monitor/ {print $2; exit}')
+		[ -n "$n" ] && { echo "$n"; return; }
+		sleep 0.5
+	done
+}
+
+case "$1" in
+start)
+	"$0" stop
+	in=$(find_dev sources); out=$(find_dev sinks)
+	sink=$(pactl get-default-sink); src=$(pactl get-default-source)
+	[ -n "$in" ] && pactl load-module module-loopback source="$in" sink="$sink" latency_msec=30 \
+		source_dont_move=true sink_input_properties=media.name=Computer >> "$S"
+	[ -n "$out" ] && pactl load-module module-loopback source="$src" sink="$out" latency_msec=30 \
+		sink_dont_move=true source_output_properties=media.name=Computer >> "$S"
+	echo "gts7xl-uac2-bridge: ${in:-no gadget source} -> $sink, $src -> ${out:-no gadget sink}"
+	;;
+stop)
+	[ -f "$S" ] && while read -r m; do pactl unload-module "$m" 2>/dev/null; done < "$S"
+	rm -f "$S"
+	;;
+esac

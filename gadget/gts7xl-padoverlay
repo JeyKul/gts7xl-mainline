@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Drawing tablet mode: while the S Pen draws on a computer, the tablet shows a
+# dark screen (nothing to touch by accident, the panel can sleep) with a short
+# hint. Out: hover the pen in the top-right corner (gts7xl-gadgetd sees the
+# pen) or hold four fingers on the screen.
+import sys
+import gi
+gi.require_version('Gtk', '4.0')
+gi.require_version('Gdk', '4.0')
+from gi.repository import Gdk, Gio, GLib, Gtk
+
+HINT = ('Drawing tablet: the S Pen draws on your computer.\n'
+        'To stop, hover the pen in the top-right corner\n'
+        'or hold four fingers on the screen.')
+CSS = b'''
+window.pad { background: #000; }
+.hint { color: #9a9a9a; font-size: 22px; }
+.corner { color: #444; font-size: 28px; }
+'''
+
+
+def give_back():
+    try:
+        Gio.bus_get_sync(Gio.BusType.SYSTEM).call_sync(
+            'org.gts7xl.Gadget', '/org/gts7xl/Gadget', 'org.gts7xl.Gadget', 'GiveBack',
+            None, None, Gio.DBusCallFlags.NONE, 10000, None)
+    except GLib.Error as e:
+        print('padoverlay:', e.message, file=sys.stderr)
+
+
+class Pad(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title='Drawing tablet')
+        self.add_css_class('pad')
+        prov = Gtk.CssProvider()
+        prov.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        overlay = Gtk.Overlay()
+        self.hint = Gtk.Label(label=HINT, justify=Gtk.Justification.CENTER)
+        self.hint.add_css_class('hint')
+        overlay.set_child(self.hint)
+        corner = Gtk.Label(label='✕', halign=Gtk.Align.END, valign=Gtk.Align.START,
+                           margin_top=18, margin_end=24)
+        corner.add_css_class('corner')
+        overlay.add_overlay(corner)
+        self.set_child(overlay)
+        self.fullscreen()
+        GLib.timeout_add_seconds(6, self.fade)
+
+        # Four fingers held for a moment: give the tablet back
+        self.fingers = 0          # sequences are new wrappers per event: count, don't track
+        self.hold = 0
+        ev = Gtk.EventControllerLegacy()
+        ev.connect('event', self.on_event)
+        self.add_controller(ev)
+
+    def fade(self):
+        self.hint.set_opacity(0.25)
+        return False
+
+    def on_event(self, ctl, event):
+        t = event.get_event_type()
+        if t == Gdk.EventType.TOUCH_BEGIN:
+            self.fingers += 1
+        elif t in (Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL):
+            self.fingers = max(0, self.fingers - 1)
+        else:
+            return False
+        if self.fingers >= 4 and not self.hold:
+            self.hold = GLib.timeout_add(800, self.fired)
+        elif self.fingers < 4 and self.hold:
+            GLib.source_remove(self.hold)
+            self.hold = 0
+        return True
+
+    def fired(self):
+        self.hold = 0
+        give_back()
+        return False
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id='org.gts7xl.PadOverlay')
+
+    def do_activate(self):
+        (self.props.active_window or Pad(self)).present()
+
+
+if __name__ == '__main__':
+    sys.exit(App().run(sys.argv[:1]))

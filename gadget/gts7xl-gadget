@@ -14,12 +14,12 @@ SUBTITLES = {
     'serial': 'A console for the computer (ttyACM)',
     'network': 'Network link, tablet at 172.16.42.1',
     'storage': 'Share a disk image or ISO; the computer can boot from it',
-    'pen': 'The S Pen draws on the computer, with pressure and tilt',
+    'pen': 'The S Pen draws on the computer (pressure, tilt). Leave: pen in the top-right corner, or four fingers',
     'keyboard': 'The Book Cover keyboard types on the computer',
     'touchpad': 'The Book Cover touchpad moves the computer\'s pointer',
     'audio': 'The tablet\'s speakers and microphones as a USB sound card',
     'midi': 'A MIDI port for music software',
-    'display': 'A monitor for a Linux computer (GUD); the pen can draw on it',
+    'display': 'An extra monitor for a Linux computer (GUD, not for video)',
 }
 ICONS = {
     'serial': 'utilities-terminal-symbolic', 'network': 'network-wired-symbolic',
@@ -29,7 +29,7 @@ ICONS = {
     'display': 'video-display-symbolic',
 }
 PROFILES = [
-    ('Pen display', ['display', 'pen', 'keyboard', 'touchpad', 'network']),
+    ('Second display', ['display', 'pen', 'keyboard', 'touchpad', 'network']),
     ('Drawing tablet', ['pen', 'keyboard', 'touchpad', 'network']),
     ('Keyboard and touchpad', ['keyboard', 'touchpad', 'network']),
     ('Development', ['serial', 'network']),

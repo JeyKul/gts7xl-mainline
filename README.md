@@ -70,6 +70,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | USB gadget (serial, network) | ✅ | |
 | USB host | ✅ | USB 2.0, automatic roles through the MAX77705 Type-C driver (`max77705_usbc`): OTG VBUS for sticks, hubs and headsets, a charger on a hub charges and keeps host. Tray applet "USB-C" picks the gadget mode. See `docs/usbc-dp-research.md` |
 | DisplayPort over USB-C | 🟡 | HDMI through a USB-C hub: picture up to 4K60 (2 lanes, pin D) and audio ("HDMI" output), automatic on plug-in, both plug orientations. USB 3 next to DP and as gadget to a PC at 5 Gbps (0110, 0113: hub at SuperSpeed Plus, USB 3 network adapter at 5 Gbps). Also without the hub's charger, the tablet powering it (0111). Some hubs need a power cycle after a replug. See `docs/usbc-dp-research.md` |
+| USB gadget to a computer | ✅ | "USB Gadgets" app: serial, network, disk/ISO (CD-ROM), S Pen as pen tablet, Book Cover keyboard/touchpad, sound card (speakers + mics), MIDI, extra monitor for a Linux PC (GUD). 5 Gbit/s |
 
 ### Power
 

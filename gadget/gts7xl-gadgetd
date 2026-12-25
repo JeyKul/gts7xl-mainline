@@ -206,6 +206,7 @@ class PenForwarder(Forwarder):
 
     def setup(self):
         self.last_barrel = 0.0
+        self.corner_since = 0.0
         self.rng = {}
         for a in (0, 1, 0x18):
             b = bytearray(24)
@@ -240,6 +241,17 @@ class PenForwarder(Forwarder):
             elif c == 0x140: self.inrange = bool(v)             # BTN_TOOL_PEN
             elif c == 0x141: self.eraser = self.inrange = bool(v)  # BTN_TOOL_RUBBER
         elif t == EV_SYN and c == 0:
+            # Hovering in the top-right corner (where a close button would be) for a moment: out
+            if self.inrange and not self.tip and self.x > 31000 and self.y < 1800:
+                now = time.monotonic()
+                if not self.corner_since:
+                    self.corner_since = now
+                elif now - self.corner_since > 0.6 and PenForwarder.on_exit:
+                    self.corner_since = 0.0
+                    log('pen in the corner: giving the tablet back')
+                    threading.Thread(target=PenForwarder.on_exit, daemon=True).start()
+            else:
+                self.corner_since = 0.0
             b = (self.tip and not self.eraser) | self.barrel << 1 | \
                 (self.tip and self.eraser) << 2 | self.eraser << 3 | self.inrange << 4
             self.send(struct.pack('<BHHHbb', b, self.x, self.y,
@@ -412,10 +424,14 @@ class Gadget:
                     wr(lun + '/inquiry_string', ('GTS7XL  CD-ROM          ' if cdrom else 'GTS7XL  Disk            ')[:28])
                     wr(lun + '/file', f'/proc/{os.getpid()}/fd/{fd}')
                 os.symlink(f'{G}/functions/{func}', f'{CFG}/{func}')
-            if 'display' not in self.enabled:
+            display = 'display' in self.enabled
+            pad = 'pen' in self.enabled and not display
+            if not display:
                 self.user_service(False)
-            self.ffs('display' in self.enabled)
-            if 'display' in self.enabled:
+            self.user_service(pad, 'gts7xl-padoverlay.service')
+            self.user_service('audio' in self.enabled, 'gts7xl-uac2-bridge.service')
+            self.ffs(display)
+            if display:
                 self.user_service(True)
             vid, pid = VIDPID['display' in self.enabled]
             wr(G + '/idVendor', vid)
@@ -453,14 +469,14 @@ class Gadget:
         users = sorted(int(u) for u in os.listdir('/run/user') if u.isdigit() and int(u) >= 1000)
         return users[0] if users else 1000
 
-    def user_service(self, start):
+    def user_service(self, start, unit='gts7xl-gud.service'):
         import pwd
         uid = self.uid if self.uid is not None else self.desktop_uid()
         try:
             user = pwd.getpwuid(uid).pw_name
         except KeyError:
             return
-        os.system(f'systemctl --user -M {user}@ {"start" if start else "stop"} --no-block gts7xl-gud.service')
+        os.system(f'systemctl --user -M {user}@ {"start" if start else "stop"} --no-block {unit}')
 
     def keep_bound(self):
         # The display program restarted (its FunctionFS closed): bind again
@@ -519,6 +535,7 @@ XML = '''<node><interface name="org.gts7xl.Gadget">
     <arg name="cdrom" type="b" direction="in"/>
   </method>
   <method name="EjectStorage"/>
+  <method name="GiveBack"/>
   <signal name="Changed"><arg type="s"/></signal>
 </interface></node>'''
 
@@ -572,6 +589,8 @@ class Service:
                 if 'storage' not in en:
                     en.append('storage')
                 self.g.apply(en, (fd, os.path.basename(name), cdrom))
+            elif method == 'GiveBack':
+                self.g.give_back()
             elif method == 'EjectStorage':
                 self.g.apply([f for f in self.g.enabled if f != 'storage'], False)
             inv.return_value(None)

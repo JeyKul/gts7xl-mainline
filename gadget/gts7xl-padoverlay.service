@@ -1,0 +1,6 @@
+[Unit]
+Description=Drawing tablet overlay (dark screen while the S Pen draws on a computer)
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/gts7xl-padoverlay
