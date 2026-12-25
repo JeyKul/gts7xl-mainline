@@ -30,7 +30,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 
 | Hardware | State | Notes |
 |---|---|---|
-| Display: 2800x1752 AMOLED, S6TUUM3 | ✅ | Native DSC command mode driver at 60Hz; 120Hz mode offered, not confirmed |
+| Display: 2800x1752 AMOLED, S6TUUM3 | ✅ | Native DSC command mode driver; GNOME runs it at 120Hz (Mutter: 2800x1752@120 current, 2026-12-25), 60Hz available |
 | Backlight, brightness | ✅ | 0% kept readable (`min_brightness`), automatic brightness from the light sensor |
 | Touchscreen | ✅ | Multitouch |
 | S Pen digitizer | ✅ | Position, pressure, hover, tilt (±63, about degrees; Linux sign convention) and side button confirmed; range fitted with `gts7xl-pen-calibrate` (3x3 targets, writes a udev hwdb entry); a few px of non-linear error at the bottom edge |

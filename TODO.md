@@ -38,8 +38,8 @@ See the status tables in `README.md`.
 
 - [x] Works at 60Hz through `msm` and `panel-samsung-s6tuum3`; details in `docs/display.md`
 - [x] 120Hz and 60Hz modes offered to GNOME
-- [ ] Confirm 120Hz: the last live check still showed 60Hz in use
-- [ ] Screen off when idle (the overlay only draws black)
+- [x] Confirm 120Hz: GNOME uses 2800x1752@120 (2026-12-25)
+- [x] Screen off when idle: GNOME blanking disables the CRTC (2026-12-25)
 - [ ] Retry suspend with the native driver
 - [ ] Remove the unneeded link changes, then try sending the `msm` patch upstream
 
