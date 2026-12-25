@@ -52,30 +52,25 @@ def needed(path):
 
 
 class Super:
-    """A logical partition of super on a read-only loop device, mounted read-only."""
+    """A logical partition of super, mounted read-only (see Part in gts7xl-firstboot)."""
     def __init__(self, fb, name):
         self.fb, self.name = fb, name
 
     def __enter__(self):
-        ext = self.fb.super_extents(self.name)
-        if len(ext) > 1:
-            raise RuntimeError('%s is split into %d pieces, not supported yet' % (self.name, len(ext)))
-        sectors, start = ext[0]
-        self.dev = self.fb.run('losetup', '--find', '--show', '--read-only', '--offset', str(start * 512),
-                               '--sizelimit', str(sectors * 512),
-                               os.path.realpath(self.fb.PL + 'super')).strip()
+        self.part = self.fb.Part(self.name)
+        dev = self.part.__enter__()
         try:
-            self.mount = self.fb.Ro(self.dev, None, 'ro')
+            self.mount = self.fb.Ro(dev, None, 'ro')
             return self.mount.__enter__()
         except Exception:
-            self.fb.run('losetup', '--detach', self.dev)
+            self.part.__exit__(None, None, None)
             raise
 
     def __exit__(self, *x):
         try:
             self.mount.__exit__(*x)
         finally:
-            self.fb.run('losetup', '--detach', self.dev)
+            self.part.__exit__(*x)
 
 
 def copy(src, dst):
