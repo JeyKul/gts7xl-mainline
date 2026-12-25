@@ -3,8 +3,7 @@
 # plus the Samsung panel identity the stack reads (/sys/class/lcd/panel), from the
 # bootloader's lcd_id (0x80141A) in stock's sysfs format.
 R=/home/jey/fp/root
-mountpoint -q $R/sys && umount -l $R/sys
-mount -t tmpfs -o mode=755 fpsys $R/sys
+mountpoint -q $R/sys || mount -t tmpfs -o mode=755 fpsys $R/sys
 mkdir -p $R/sys/class/fingerprint/fingerprint $R/sys/class/power_supply/battery $R/sys/class/lcd/panel $R/sys/power $R/sys/devices
 mount --bind "$(readlink -f /sys/class/fingerprint/fingerprint)" $R/sys/class/fingerprint/fingerprint
 mount --bind "$(readlink -f /sys/class/power_supply/max170xx_battery)" $R/sys/class/power_supply/battery

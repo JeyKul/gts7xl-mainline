@@ -1,0 +1,8 @@
+{
+  "uuid": "fpspot@gts7xl",
+  "name": "Fingerprint sensor spot",
+  "description": "Lights the Galaxy Tab S7+'s under-display fingerprint sensor while fprintd scans, as Samsung's SystemUI does, also on the lock screen.",
+  "shell-version": ["48", "49", "50", "51"],
+  "session-modes": ["user", "unlock-dialog"],
+  "url": "https://github.com/JeyKul/gts7xl-mainline"
+}

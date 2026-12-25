@@ -1,0 +1,24 @@
+#!/bin/sh
+# Mounts and modules for the fingerprint chroot, and its small /sys (panel identity)
+R=/home/jey/fp/root
+mountpoint -q $R/vendor/firmware_mnt || mount -o ro $(readlink -f /dev/disk/by-partlabel/apnhlos) $R/vendor/firmware_mnt
+mountpoint -q $R/efs || mount -t ext4 -o ro,noload $(readlink -f /dev/disk/by-partlabel/sec_efs) $R/efs
+# rslave: nothing mounted or unmounted in the chroot may propagate back to the host
+for d in dev proc; do mountpoint -q $R/$d || { mount --rbind /$d $R/$d && mount --make-rslave $R/$d; }; done
+mkdir -p /var/lib/gts7xl-fp/biometrics /run/gts7xl-fp
+mountpoint -q $R/data/vendor/biometrics || mount --bind /var/lib/gts7xl-fp/biometrics $R/data/vendor/biometrics
+mountpoint -q $R/run/gts7xl-fp || mount --bind /run/gts7xl-fp $R/run/gts7xl-fp
+lsmod | grep -q gts7xl_qsee || modprobe gts7xl-qsee region=1
+modprobe -r samsung-gw9558-tz 2>/dev/null; modprobe samsung-gw9558-tz	# boot-time probe races the QUP clocks
+
+# Never an rbind of the real /sys: detaching such a copy unmounted the host's
+# /sys/fs/cgroup through mount propagation, and systemd could start nothing
+mountpoint -q $R/sys || mount -t tmpfs -o mode=755 fpsys $R/sys
+mkdir -p $R/sys/class/fingerprint/fingerprint $R/sys/class/power_supply/battery $R/sys/class/lcd/panel $R/sys/power $R/sys/devices
+mountpoint -q $R/sys/class/fingerprint/fingerprint || mount --bind "$(readlink -f /sys/class/fingerprint/fingerprint)" $R/sys/class/fingerprint/fingerprint
+mountpoint -q $R/sys/class/power_supply/battery || mount --bind "$(readlink -f /sys/class/power_supply/max170xx_battery)" $R/sys/class/power_supply/battery
+mount --make-rslave $R/sys
+id=$(tr '\0' ' ' < /proc/device-tree/chosen/bootargs | grep -o 'lcd_id=0x[0-9A-Fa-f]*' | cut -d= -f2)
+id=${id:-0x80141A}
+printf 'SDC_%06x\n' $id > $R/sys/class/lcd/panel/lcd_type
+printf '%02x %02x %02x\n' $(( (id >> 16) & 255 )) $(( (id >> 8) & 255 )) $(( id & 255 )) > $R/sys/class/lcd/panel/window_type

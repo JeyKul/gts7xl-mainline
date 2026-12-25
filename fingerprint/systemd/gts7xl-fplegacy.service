@@ -1,0 +1,11 @@
+[Unit]
+Description=Galaxy Tab S7+ fingerprint TA service (legacy QSEECOM)
+After=local-fs.target systemd-modules-load.service
+
+[Service]
+ExecStartPre=/usr/local/lib/gts7xl-fp/fp-setup
+ExecStart=/home/jey/fp/fplegacy /run/gts7xl-fp/qseecom.sock /home/jey/fp/root/vendor/firmware_mnt/image
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

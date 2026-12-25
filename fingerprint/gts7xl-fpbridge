@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""
+gts7xl-fpbridge: the Galaxy Tab S7+'s under-display fingerprint reader for fprintd.
+
+Owns one session of Samsung's fingerprint HAL (fp-hal in the bionic chroot, served
+by fplegacy) and does what stock SystemUI does around it: while an enroll or a
+verify runs, a finger on the touchscreen raises the panel to full brightness and
+tells the HAL that the sensor area is lit (request 22, 2), lifting it sends
+request 22, 1. The libfprint driver "gts7xl" talks to this daemon:
+
+  socket /run/gts7xl-fp/bridge.sock, one line per message (events.sock: ACTIVE 0|1 and
+  FINGER DOWN|UP for the overlay that draws the spot, fpspot@gts7xl)
+  client:  ENROLL | VERIFY | LIST | DELETE <fid> | CANCEL
+  daemon:  READY | FINGER DOWN|UP | PROGRESS <percent> | RETRY <code>
+           ENROLLED <fid> | MATCH <fid> | NOMATCH | LIST <fid>... | DELETED
+           ERROR <text> | OK
+"""
+import fcntl, os, secrets, select, socket, struct, subprocess, sys, threading, time
+
+ROOT = '/home/jey/fp/root'
+SOCK = '/run/gts7xl-fp/bridge.sock'
+EVENTS = '/run/gts7xl-fp/events.sock'   # read-only broadcast for the sensor-spot overlay
+STATE = '/var/lib/gts7xl-fp'
+PIN_FILE = STATE + '/gatekeeper.pin'
+BL = '/sys/class/backlight/ae94000.dsi.0'
+HAL = ['chroot', ROOT, '/fp-hal']
+HAL_ENV = dict(os.environ, LD_PRELOAD='libgts7xlprop.so',
+               LD_LIBRARY_PATH='/vendor/lib64:/vndk:/system/lib64')
+
+EV_ABS, EV_KEY, BTN_TOUCH, ABS_MT_TRACKING_ID = 3, 1, 0x14a, 0x39
+EVIOCGNAME = lambda n: (2 << 30) | (n << 16) | (ord('E') << 8) | 0x06
+
+
+def log(*a):
+    print('fpbridge:', *a, file=sys.stderr, flush=True)
+
+
+def touchscreen():
+    for i in range(32):
+        p = f'/dev/input/event{i}'
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        buf = bytearray(256)
+        try:
+            n = fcntl.ioctl(fd, EVIOCGNAME(256), buf)
+            name = bytes(buf[:n]).split(b'\0')[0].decode(errors='replace')
+        except OSError:
+            name = ''
+        if 'Touchscreen' in name:
+            log('touchscreen', p, name)
+            return fd
+        os.close(fd)
+    return None
+
+
+def sensor_on():
+    """Power the GW9558, pulse its reset and vote the SE7 SPI clock (Samsung's ioctls)."""
+    try:
+        fd = os.open('/dev/goodix_fp', os.O_RDWR)
+    except OSError as e:
+        log('no /dev/goodix_fp:', e)
+        return None
+    io = lambda n: (0x67 << 8) | n
+    iow = lambda n, sz: (1 << 30) | (sz << 16) | (0x67 << 8) | n
+    try:
+        fcntl.ioctl(fd, io(7))
+        fcntl.ioctl(fd, io(2))
+        fcntl.ioctl(fd, iow(5, 4), struct.pack('<I', 25000000))
+    except OSError as e:
+        log('sensor power:', e)
+    return fd           # kept open: closing it drops the votes
+
+
+class Bridge:
+    def __init__(self):
+        self.sensor = sensor_on()
+        self.lock = threading.Lock()
+        self.client = None          # socket of the active fprintd connection
+        self._mode = None           # 'enroll' | 'verify' | None
+        self.listeners = []         # overlay connections on EVENTS
+        self.finger = False
+        self.saved_bl = None
+        self.hal = None
+        self.replies = []
+        self.cond = threading.Condition()
+        self.start_hal()
+        threading.Thread(target=self.touch_loop, daemon=True).start()
+        threading.Thread(target=self.events_loop, daemon=True).start()
+
+    @property
+    def mode(self):
+        return self._mode
+
+    @mode.setter
+    def mode(self, m):
+        if bool(m) != bool(self._mode):
+            self.broadcast('ACTIVE 1' if m else 'ACTIVE 0')
+        self._mode = m
+
+    def broadcast(self, line):
+        for c in list(self.listeners):
+            try:
+                c.sendall((line + '\n').encode())
+            except OSError:
+                self.listeners.remove(c)
+
+    def events_loop(self):
+        try:
+            os.unlink(EVENTS)
+        except FileNotFoundError:
+            pass
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.bind(EVENTS)
+        os.chmod(EVENTS, 0o666)
+        s.listen(4)
+        while True:
+            c, _ = s.accept()
+            self.listeners.append(c)
+            if self._mode:
+                self.broadcast('ACTIVE 1')
+
+    # --- HAL --------------------------------------------------------------------
+    def start_hal(self):
+        self.hal = subprocess.Popen(HAL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True, bufsize=1, env=HAL_ENV)
+        threading.Thread(target=self.hal_reader, daemon=True).start()
+        self.hal_cmd('group 0 /data/vendor/biometrics')
+
+    def hal_cmd(self, line, wait=True):
+        """Send one command, return its 'ret' (and any printed value lines)."""
+        with self.cond:
+            self.replies.clear()
+            try:
+                self.hal.stdin.write(line + '\n')
+                self.hal.stdin.flush()
+            except (BrokenPipeError, OSError):
+                return None
+            if not wait:
+                return 0
+            word = line.split()[0]
+            end = time.monotonic() + 30
+            while time.monotonic() < end:
+                for r in self.replies:
+                    p = r.split()
+                    if len(p) >= 3 and p[0] == 'ret' and p[1] == word:
+                        return int(p[2])
+                self.cond.wait(0.5)
+        return None
+
+    def hal_reader(self):
+        enum = []
+        for line in self.hal.stdout:
+            line = line.strip()
+            p = line.split()
+            with self.cond:
+                self.replies.append(line)
+                self.cond.notify_all()
+            if len(p) < 2 or p[0] != 'msg':
+                continue
+            t = int(p[1])
+            w = [int(x, 16) for x in p[2:8]] + [0] * 6
+            if t == 3 and self.mode == 'enroll':            # enrolling: gid, fid, remaining
+                fid, left = w[1], w[2]
+                self.send(f'PROGRESS {100 - left}')
+                if left == 0:
+                    self.mode = None
+                    self.hal_cmd('postenroll', wait=False)
+                    self.send(f'ENROLLED {fid}')
+                    self.end_op()
+            elif t == 5 and self.mode == 'verify':          # authenticated: gid, fid
+                fid = w[1]
+                self.mode = None
+                self.send(f'MATCH {fid}' if fid else 'NOMATCH')
+                self.end_op()
+            elif t == 1 and self.mode:                      # acquired
+                if w[0] in (2, 3, 4, 5) or w[0] >= 0x2716:
+                    self.send(f'RETRY {w[0]}')
+            elif t == -1:                                    # error (5 = canceled)
+                if self.mode and w[0] != 5:
+                    self.mode = None
+                    self.send(f'ERROR {w[0]}')
+                    self.end_op()
+            elif t == 6:                                     # enumerating: gid, fid, remaining
+                if w[1]:
+                    enum.append(w[1])
+                if w[2] == 0:
+                    self.send('LIST ' + ' '.join(map(str, enum)))
+                    enum = []
+            elif t == 4:                                     # removed
+                self.send('DELETED')
+        log('HAL exited, restarting')
+        time.sleep(1)
+        self.start_hal()
+
+    # --- operations ----------------------------------------------------------------
+    def pin(self):
+        if not os.path.exists(PIN_FILE):
+            os.makedirs(STATE, exist_ok=True)
+            fd = os.open(PIN_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.write(fd, secrets.token_hex(16).encode())
+            os.close(fd)
+        return open(PIN_FILE).read().strip()
+
+    def enroll(self):
+        pin = self.pin()
+        self.hal_cmd('preenroll')
+        # The gatekeeper handle does not survive a reboot here: enroll the secret, verify it
+        self.hal_cmd(f'gkenroll {pin}')
+        if self.hal_cmd(f'gkverify {pin}') != 0:
+            return self.send('ERROR gatekeeper')
+        self.mode = 'enroll'
+        if self.hal_cmd('enroll 0 300') != 0:
+            self.mode = None
+            return self.send('ERROR enroll')
+        self.send('READY')
+
+    def verify(self):
+        self.mode = 'verify'
+        if self.hal_cmd('auth 0 0') != 0:
+            self.mode = None
+            return self.send('ERROR verify')
+        self.send('READY')
+
+    def cancel(self):
+        if self.mode:
+            self.mode = None
+            self.hal_cmd('cancel')
+        self.end_op()
+        self.send('OK')
+
+    def end_op(self):
+        if self.finger:
+            self.finger_up()
+
+    # --- touch: what SystemUI does on stock ----------------------------------------
+    def finger_down(self):
+        self.finger = True
+        try:
+            self.saved_bl = open(BL + '/brightness').read().strip()
+            open(BL + '/brightness', 'w').write(open(BL + '/max_brightness').read().strip())
+        except OSError:
+            pass
+        self.send('FINGER DOWN')
+        self.broadcast('FINGER DOWN')
+        time.sleep(0.15)            # the overlay's white spot, at full brightness, first
+        self.hal_cmd('req 22 2', wait=False)
+
+    def finger_up(self):
+        self.finger = False
+        self.hal_cmd('req 22 1', wait=False)
+        if self.saved_bl is not None:
+            try:
+                open(BL + '/brightness', 'w').write(self.saved_bl)
+            except OSError:
+                pass
+            self.saved_bl = None
+        self.send('FINGER UP')
+        self.broadcast('FINGER UP')
+
+    def touch_loop(self):
+        fd = touchscreen()
+        if fd is None:
+            log('no touchscreen')
+            return
+        down = False
+        while True:
+            select.select([fd], [], [])
+            try:
+                data = os.read(fd, 24 * 64)
+            except BlockingIOError:
+                continue
+            for i in range(0, len(data) - 23, 24):
+                _, _, typ, code, val = struct.unpack('qqHHi', data[i:i + 24])
+                if typ == EV_KEY and code == BTN_TOUCH:
+                    down = bool(val)
+                    if not self.mode:
+                        continue
+                    if down and not self.finger:
+                        threading.Thread(target=self.finger_down, daemon=True).start()
+                    elif not down and self.finger:
+                        self.finger_up()
+
+    # --- socket --------------------------------------------------------------------
+    def send(self, line):
+        c = self.client
+        if c:
+            try:
+                c.sendall((line + '\n').encode())
+            except OSError:
+                pass
+
+    def serve(self):
+        os.makedirs(os.path.dirname(SOCK), exist_ok=True)
+        try:
+            os.unlink(SOCK)
+        except FileNotFoundError:
+            pass
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.bind(SOCK)
+        os.chmod(SOCK, 0o600)
+        s.listen(2)
+        log('ready on', SOCK)
+        while True:
+            c, _ = s.accept()
+            if self.client:
+                self.cancel()
+            self.client = c
+            threading.Thread(target=self.handle, args=(c,), daemon=True).start()
+
+    def handle(self, c):
+        f = c.makefile('r')
+        for line in f:
+            p = line.split()
+            if not p:
+                continue
+            cmd = p[0].upper()
+            with self.lock:
+                if cmd == 'ENROLL':
+                    self.enroll()
+                elif cmd == 'VERIFY':
+                    self.verify()
+                elif cmd == 'LIST':
+                    self.hal_cmd('enumerate')
+                elif cmd == 'DELETE' and len(p) == 2:
+                    self.hal_cmd(f'remove 0 {int(p[1])}')
+                elif cmd == 'CANCEL':
+                    self.cancel()
+                else:
+                    self.send('ERROR unknown')
+        if self.client is c:
+            if self.mode:
+                self.cancel()
+            self.client = None
+        c.close()
+
+
+if __name__ == '__main__':
+    Bridge().serve()
