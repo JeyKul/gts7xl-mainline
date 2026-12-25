@@ -80,9 +80,10 @@ export default class FpSpot extends Extension {
         const m = Main.layoutManager.primaryMonitor;
         let x, y;
         switch (this._transform & 3) {
-        case 1: x = SENSOR_Y; y = PANEL_W - SENSOR_X; break;            // 90
+        // Mutter's 90 turns the content counterclockwise: the port ends up at the bottom
+        case 1: x = PANEL_H - SENSOR_Y; y = SENSOR_X; break;            // 90
         case 2: x = PANEL_W - SENSOR_X; y = PANEL_H - SENSOR_Y; break;  // 180
-        case 3: x = PANEL_H - SENSOR_Y; y = SENSOR_X; break;            // 270
+        case 3: x = SENSOR_Y; y = PANEL_W - SENSOR_X; break;            // 270
         default: x = SENSOR_X; y = SENSOR_Y;
         }
         return [m.x + x / this._scale, m.y + y / this._scale, SENSOR_D / this._scale];
