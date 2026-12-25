@@ -1,0 +1,60 @@
+From fabe569fc44c62914b9eb9df7adcaaf3d17b9c2c Mon Sep 17 00:00:00 2001
+From: jey <minkajey@gmail.com>
+Date: Fri, 25 Dec 2026 19:57:52 +0100
+Subject: [PATCH] Emit VerifyFingerMatched with the matched finger's name
+
+Galaxy Companion's fingerprint test needs to know which finger matched.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ src/device.c                          | 10 ++++++++++
+ src/net.reactivated.Fprint.Device.xml | 11 +++++++++++
+ 2 files changed, 21 insertions(+)
+
+diff --git a/src/device.c b/src/device.c
+index 4de4a10..e2d9ee1 100644
+--- a/src/device.c
++++ b/src/device.c
+@@ -1552,6 +1552,16 @@ match_cb (FpDevice *device,
+   cancelled = g_cancellable_is_cancelled (priv->current_cancellable);
+   matched = match != NULL && cancelled == FALSE;
+ 
++  /* Name the gallery print that matched, so clients can tell which finger it was */
++  if (matched && error == NULL)
++    {
++      g_autoptr(SessionData) session = session_data_get (priv);
++
++      if (!session->verify_status_reported)
++        fprint_dbus_device_emit_verify_finger_matched (FPRINT_DBUS_DEVICE (rdev),
++                                                       fp_finger_to_name (fp_print_get_finger (match)));
++    }
++
+   report_verify_status (rdev, matched, error);
+ }
+ 
+diff --git a/src/net.reactivated.Fprint.Device.xml b/src/net.reactivated.Fprint.Device.xml
+index 809ab53..8fa2aee 100644
+--- a/src/net.reactivated.Fprint.Device.xml
++++ b/src/net.reactivated.Fprint.Device.xml
+@@ -491,6 +491,17 @@
+ 
+ 		<!-- ************************************************************ -->
+ 
++		<signal name="VerifyFingerMatched">
++			<arg type="s" name="name">
++				<doc:doc>
++					<doc:summary>
++						The finger that matched (identify or verify), emitted right
++						before the terminal "verify-match" VerifyStatus.
++					</doc:summary>
++				</doc:doc>
++			</arg>
++		</signal>
++
+ 		<signal name="VerifyStatus">
+ 			<arg type="s" name="result">
+ 				<doc:doc>
+-- 
+2.98.0
+
