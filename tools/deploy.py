@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Update the tablet's UEFI and kernel from running Linux over USB.
 import os,sys,socket,subprocess,hashlib,time,re
-W=os.path.dirname(os.path.abspath(__file__)); H=os.path.expanduser('~/gts7xl-mainline')
+W=os.path.dirname(os.path.abspath(__file__)); H=os.path.expanduser('~/Projects/gts7xl-mainline')
 def ts(c,to=30):
     return subprocess.run(['python3','-I',W+'/ts.py',c,str(to)],capture_output=True,text=True,timeout=to+15).stdout
 def sha(p):

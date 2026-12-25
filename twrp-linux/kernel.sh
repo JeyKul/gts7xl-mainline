@@ -3,7 +3,7 @@
 # plus btrfs. Usage: kernel.sh <work dir>; prints the Image.gz path for build.sh.
 # Needs AOSP clang r416183b (clang 12) in CLANG_DIR.
 set -euo pipefail
-W=$(realpath -m "$1"); CLANG_DIR=${CLANG_DIR:-$HOME/toolchains/clang-r416183b}
+W=$(realpath -m "$1"); CLANG_DIR=${CLANG_DIR:-$HOME/Projects/ext/toolchains/clang-r416183b}
 [ -d "$W/.git" ] || git clone -q --depth 1 -b lineage-22.1 https://github.com/JeyKul/android_kernel_samsung_sm8250 "$W"
 cd "$W"
 export PATH=$CLANG_DIR/bin:$PATH

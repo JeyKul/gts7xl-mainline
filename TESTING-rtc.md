@@ -61,7 +61,7 @@ SPMI arbiter does not give Linux write access, the kernel refuses the write
 with `-EPERM`; if it does, Android/TWRP will show a different time until
 they resync. No partition is touched.
 
-    cd src/linux && git am ~/gts7xl-mainline/linux-patches/optional/rtc-allow-set-time.patch
+    cd src/linux && git am ~/Projects/gts7xl-mainline/linux-patches/optional/rtc-allow-set-time.patch
     # rebuild only the DTB: make ... qcom/sm8250-samsung-gts7xlwifi.dtb, repack boot as usual
 
 After boot, with NTP synced:

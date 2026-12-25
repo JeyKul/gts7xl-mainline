@@ -222,6 +222,9 @@ class Bridge:
             elif t == 5 and self.mode == 'verify':          # authenticated: gid, fid
                 fid = w[1]
                 self.mode = None
+                # The HAL keeps listening after a result: stop it, or the next
+                # operation (fprintd's enroll after its duplicate check) waits behind it
+                self.hal_cmd('cancel', wait=False)
                 self.send(f'MATCH {fid}' if fid else 'NOMATCH')
                 self.end_op()
             elif t == 1 and self.mode:                      # acquired
