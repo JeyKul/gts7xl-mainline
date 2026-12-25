@@ -1,5 +1,6 @@
 #!/bin/sh
-# Start the audio stack. Protection firmware on, stock amp gain, limiter sink in front.
+# Start the audio stack: protection firmware on, stock amp gain, microphones routed.
+# PulseAudio gets the speakers from gts7xl-sound, in the session of whoever logs in.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 for m in qcom_glink_smem qrtr-smd qcom_pd_mapper qcom_q6v5_pas snd-soc-cs35l41-i2c apr q6asm-dai q6afe-dai q6routing q6afe-clocks; do modprobe $m; done
 sleep 12
@@ -30,43 +31,5 @@ amixer -q -c 0 cset name="VA_AIF1_CAP Mixer DEC1" 1
 amixer -q -c 0 cset name="VA_DEC1 Volume" 108
 amixer -q -c 0 cset name="MultiMedia2 Mixer VA_CODEC_DMA_TX_0" 1
 
-# Offer the speakers to the desktop's PulseAudio once it is running
-for i in $(seq 1 60); do P=$(pgrep -o -x pulseaudio); [ -n "$P" ] && break; sleep 2; done
-[ -n "$P" ] || exit 0
-U=$(ps -o user= -p $P | tr -d ' ')
-sleep 3
-R=$(tr "\0" "\n" < /proc/$P/environ | sed -n "s/^XDG_RUNTIME_DIR=//p")
-pa() { su $U -s /bin/sh -c "XDG_RUNTIME_DIR=$R pactl $*"; }
-# PulseAudio's own card probe can hold the PCM right after it starts: retry until it is there
-want() { # kind name module args...
-	k=$1 n=$2; shift 2
-	for i in 1 2 3 4 5 6 7 8 9 10; do
-		pa list short $k | cut -f2 | grep -qx "$n" && return 0
-		pa load-module "$@" >/dev/null 2>&1
-		sleep 2
-	done
-	echo "audio-up: no $n" > /dev/kmsg
-}
-want sinks speakers module-alsa-sink device=hw:0,0 sink_name=speakers sink_properties=device.description=Speakers rate=48000 format=s16le channels=4 channel_map=front-left,front-right,rear-left,rear-right tsched=0
-pa set-sink-volume speakers 30%
-want sinks limited module-ladspa-sink sink_name=limited sink_master=speakers plugin=fast_lookahead_limiter_1913 label=fastLookaheadLimiter control=0,-6,0.025 channels=4 channel_map=front-left,front-right,rear-left,rear-right sink_properties=device.description=Limited
-pa set-default-sink limited
-want sources mic module-alsa-source device=hw:0,1 source_name=mic source_properties=device.description=Microphone rate=48000 format=s16le channels=2 channel_map=front-left,front-right
-pa set-default-source mic
-
-# HDMI sink only while a display is connected: opening the DP port with
-# nothing attached leaves the ADSP's DP port stuck until reboot
-M=
-while kill -0 $P 2>/dev/null; do
-	S=$(cat /sys/class/drm/card*-DP-1/status 2>/dev/null | head -n1)
-	if [ "$S" = connected ] && [ -z "$M" ]; then
-		sleep 3
-		M=$(pa load-module module-alsa-sink device=hw:0,2 sink_name=hdmi sink_properties=device.description=HDMI rate=48000 format=s16le channels=2 tsched=0)
-		# Full scale: the TV has its own volume
-		pa set-sink-volume hdmi 100%
-	elif [ "$S" != connected ] && [ -n "$M" ]; then
-		pa unload-module $M
-		M=
-	fi
-	sleep 2
-done
+# From here on gts7xl-sound, in the user's session, may open the card
+if [ -e /proc/asound/card0 ]; then : > /run/gts7xl-audio-ready; else echo "no sound card"; fi

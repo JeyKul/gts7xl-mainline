@@ -1,0 +1,13 @@
+[Unit]
+Description=Speakers, microphones and HDMI for PulseAudio
+# Comes and goes with PulseAudio, so a restart of it gets the speakers again
+BindsTo=pulseaudio.service
+After=pulseaudio.service
+
+[Service]
+ExecStart=/usr/local/bin/gts7xl-sound
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=pulseaudio.service
