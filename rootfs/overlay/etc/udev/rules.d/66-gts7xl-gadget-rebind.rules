@@ -1,0 +1,4 @@
+# dwc3 removes its UDC while it is the USB host (dock, stick) and adds it back
+# in device mode; configfs does not rebind by itself. Bind the gadget the
+# initramfs set up (g1: serial + network to the PC) whenever the UDC returns.
+ACTION=="add", SUBSYSTEM=="udc", KERNEL=="a600000.usb", RUN+="/bin/sh -c 'G=/sys/kernel/config/usb_gadget/g1; [ -d $$G ] && [ -z \"$$(cat $$G/UDC)\" ] && echo %k > $$G/UDC'"

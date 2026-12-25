@@ -1,0 +1,48 @@
+From 598356235ffb73605b5fd6bd79038ece280833c2 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 22:12:13 +0100
+Subject: [PATCH] usb: typec: max77705: put the mux in USB state on attach
+
+Until DP is configured, nothing told the PS5169 redriver to pass the
+SuperSpeed lanes: it stayed in its cleared state and a PC or USB 3 device
+linked at high speed only. Set TYPEC_STATE_USB once the orientation is
+known; DP configuration overrides it as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ drivers/usb/typec/max77705_usbc.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index e2ccb9fa5bfc..523d3e845113 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -845,6 +845,9 @@ static enum typec_pwr_opmode max77705_usbc_opmode(u8 cc_status0)
+ 	}
+ }
+ 
++static void max77705_usbc_dp_mux(struct max77705_usbc *u, unsigned long mode,
++				 bool dp);
++
+ static void max77705_usbc_orient(struct max77705_usbc *u,
+ 				 enum typec_orientation orientation)
+ {
+@@ -858,6 +861,14 @@ static void max77705_usbc_orient(struct max77705_usbc *u,
+ 	ret = typec_switch_set(u->sw, orientation);
+ 	if (ret)
+ 		dev_warn(u->dev, "orientation switch: %d\n", ret);
++
++	/*
++	 * Plain USB until DP is configured: the redriver passes the SuperSpeed
++	 * lanes only once told so (gadget to a PC, a USB 3 device).
++	 */
++	if (orientation != TYPEC_ORIENTATION_NONE && u->mux &&
++	    u->dp_state < MAX77705_DP_CONFIGURE)
++		max77705_usbc_dp_mux(u, TYPEC_STATE_USB, false);
+ }
+ 
+ static void max77705_usbc_dp_reset(struct max77705_usbc *u);
+-- 
+2.98.0
+

@@ -7,6 +7,7 @@ Short dated findings, newest first. Status lives in README.md.
 - Cause of "as source the firmware never discovers / mailbox stops answering": mainline max77705_charger's AICL handler loops (lower CHGIN_LIM, msleep, until AICL OK) and never ends without an input, e.g. while boosting OTG VBUS. It runs nested in the MAX77705 top IRQ thread (irq/164-max77705 stuck in D in max77705_aicl_irq), so no MAX77705 interrupt was delivered while sourcing: no APCmdRes (mailbox "timeouts" with the reply sitting in 0x51), no VDM events, no detach. INTB (PM8150L gpio11) stayed low, INTSRC 0x08 pending.
 - Fix 0111: break without CHGIN_OK and at limit 0. With it the firmware discovers by itself as source; the driver's existing Modes -> Enter flow does the rest: pin D, USB3 SuperSpeed Plus and HPD with the dock unpowered. Upstream-worthy.
 - Also fixes the TODO "input limit sawtooth while the boost runs" and the missing detach interrupt as source.
+- Gadget at SuperSpeed (0113 + udev rule): the PS5169 stayed cleared (0x80) for a plain USB partner, so a PC linked at 480M; now TYPEC_STATE_USB on attach (0xc0/0xd0). PC sees cdc_ncm at 5000M. A gadget bound before the redriver is set stays at HS until replug. dwc3 drops its UDC in host mode and configfs does not rebind: rootfs udev rule 66-gts7xl-gadget-rebind.rules binds g1 when the UDC returns.
 
 ## 2026-12-25 night: USB 3 works (0110)
 
