@@ -2,7 +2,9 @@
 Type=Application
 Name=Fingerprint sensor spot
 Comment=Lights the under-display fingerprint sensor while it scans
-Exec=/usr/local/bin/gts7xl-fpspot
+Exec=/usr/local/bin/gts7xl-fpspot-wl
 OnlyShowIn=KDE;
 NoDisplay=true
 X-KDE-autostart-phase=1
+# KWin grants the restricted lock-screen overlay protocol to this executable
+X-KDE-Wayland-Interfaces=kde_lockscreen_overlay_v1
