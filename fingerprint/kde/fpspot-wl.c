@@ -209,10 +209,12 @@ static void map(void)
 	if (lsurf)
 		return;
 	surf = wl_compositor_create_surface(comp);
-	if (lock_overlay)
-		kde_lockscreen_overlay_v1_allow(lock_overlay, surf);	/* while unmapped */
 	lsurf = zwlr_layer_shell_v1_get_layer_surface(layer_shell, surf, NULL,
 						      ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "gts7xl-fpspot");
+	/* While unmapped, but after the role: KWin ignores it for a surface it has
+	 * no window for yet */
+	if (lock_overlay)
+		kde_lockscreen_overlay_v1_allow(lock_overlay, surf);
 	zwlr_layer_surface_v1_add_listener(lsurf, &ls_listener, NULL);
 	zwlr_layer_surface_v1_set_anchor(lsurf, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
 					 ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
