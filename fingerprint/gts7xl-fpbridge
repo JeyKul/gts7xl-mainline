@@ -16,7 +16,7 @@ request 22, 1. The libfprint driver "gts7xl" talks to this daemon:
            ENROLLED <fid> | MATCH <fid> | NOMATCH | LIST <fid>... | DELETED
            ERROR <text> | OK
 """
-import fcntl, os, secrets, select, socket, struct, subprocess, sys, threading, time
+import fcntl, os, secrets, select, signal, socket, struct, subprocess, sys, threading, time
 
 ROOT = '/home/jey/fp/root'
 SOCK = '/run/gts7xl-fp/bridge.sock'
@@ -29,6 +29,9 @@ HAL_ENV = dict(os.environ, LD_PRELOAD='libgts7xlprop.so',
                LD_LIBRARY_PATH='/vendor/lib64:/vndk:/system/lib64')
 
 EV_ABS, EV_KEY, BTN_TOUCH, ABS_MT_TRACKING_ID = 3, 1, 0x14a, 0x39
+ABS_MT_X, ABS_MT_Y = 0x35, 0x36
+SENSOR_RAW = STATE + '/sensor-touch'   # learned raw touchscreen position of the sensor
+EVIOCGABS = lambda a: (2 << 30) | (24 << 16) | (ord('E') << 8) | (0x40 + a)
 EVIOCGNAME = lambda n: (2 << 30) | (n << 16) | (ord('E') << 8) | 0x06
 
 
@@ -76,11 +79,19 @@ def sensor_on():
 
 class Bridge:
     def __init__(self):
-        self.sensor = sensor_on()
+        # Sensor power belongs to fplegacy (as long as the TA lives), not to us
         self.lock = threading.Lock()
         self.client = None          # socket of the active fprintd connection
         self._mode = None           # 'enroll' | 'verify' | None
         self.listeners = []         # overlay connections on EVENTS
+        self.overlays = 0           # overlays that report touches on the sensor themselves
+        self.passive = 0            # of those, how many cannot see touches (lock screen grab)
+        self.raw = [0, 0]           # current raw touch position
+        self.radius = 0
+        try:
+            self.sensor_raw = [int(v) for v in open(SENSOR_RAW).read().split()]
+        except (OSError, ValueError):
+            self.sensor_raw = None
         self.finger = False
         self.saved_bl = None
         self.hal = None
@@ -97,6 +108,7 @@ class Bridge:
     @mode.setter
     def mode(self, m):
         if bool(m) != bool(self._mode):
+            log('active' if m else 'idle', m or '', f'({len(self.listeners)} overlays)')
             self.broadcast('ACTIVE 1' if m else 'ACTIVE 0')
         self._mode = m
 
@@ -119,8 +131,43 @@ class Bridge:
         while True:
             c, _ = s.accept()
             self.listeners.append(c)
+            threading.Thread(target=self.overlay_client, args=(c,), daemon=True).start()
             if self._mode:
                 self.broadcast('ACTIVE 1')
+
+    def overlay_client(self, c):
+        """The overlay knows where the sensor is on screen: it reports touches on it
+        (TOUCH DOWN/UP) and, while it is connected, other touches are ignored."""
+        for line in c.makefile('r'):
+            line = line.strip()
+            if line == 'HELLO':
+                self.overlays += 1
+                passive = False
+                log('overlay connected')
+            elif line in ('PASSIVE 1', 'PASSIVE 0'):
+                if (line == 'PASSIVE 1') != passive:
+                    passive = line == 'PASSIVE 1'
+                    self.passive += 1 if passive else -1
+                    log('overlay passive' if passive else 'overlay active')
+            elif line.startswith('TOUCH'):
+                log('overlay', line, 'mode', self._mode, 'finger', self.finger)
+            if line == 'TOUCH DOWN' and self.raw != [0, 0]:
+                # The overlay saw this touch on the sensor: remember where it is in
+                # raw touchscreen coordinates, for when the overlay cannot see touches
+                self.sensor_raw = list(self.raw)
+                try:
+                    open(SENSOR_RAW, 'w').write('%d %d\n' % tuple(self.sensor_raw))
+                except OSError:
+                    pass
+            if line == 'TOUCH DOWN' and self._mode and not self.finger:
+                threading.Thread(target=self.finger_down, daemon=True).start()
+            elif line == 'TOUCH UP' and self.finger:
+                self.finger_up()
+        self.overlays = max(0, self.overlays - 1)
+        if passive:
+            self.passive = max(0, self.passive - 1)
+        if c in self.listeners:
+            self.listeners.remove(c)
 
     # --- HAL --------------------------------------------------------------------
     def start_hal(self):
@@ -154,6 +201,8 @@ class Bridge:
         enum = []
         for line in self.hal.stdout:
             line = line.strip()
+            if line.startswith(('msg', 'ret', 'err')):
+                log('hal:', line[:60])
             p = line.split()
             with self.cond:
                 self.replies.append(line)
@@ -245,7 +294,7 @@ class Bridge:
             pass
         self.send('FINGER DOWN')
         self.broadcast('FINGER DOWN')
-        time.sleep(0.15)            # the overlay's white spot, at full brightness, first
+        time.sleep(0.1)             # the overlay's white spot, at full brightness, first
         self.hal_cmd('req 22 2', wait=False)
 
     def finger_up(self):
@@ -266,6 +315,12 @@ class Bridge:
             log('no touchscreen')
             return
         down = False
+        try:
+            buf = bytearray(24)
+            fcntl.ioctl(fd, EVIOCGABS(ABS_MT_X), buf)
+            self.radius = max(struct.unpack('6i', buf)[2] // 25, 1)   # ~4% of the axis
+        except OSError:
+            self.radius = 1000
         while True:
             select.select([fd], [], [])
             try:
@@ -274,9 +329,18 @@ class Bridge:
                 continue
             for i in range(0, len(data) - 23, 24):
                 _, _, typ, code, val = struct.unpack('qqHHi', data[i:i + 24])
+                if typ == EV_ABS and code in (ABS_MT_X, ABS_MT_Y):
+                    self.raw[code - ABS_MT_X] = val
+                    continue
                 if typ == EV_KEY and code == BTN_TOUCH:
                     down = bool(val)
-                    if not self.mode:
+                    # An overlay that sees touches reports them itself; otherwise
+                    # (lock screen, no GNOME) touches on the sensor count, any
+                    # touch if its position is not learned yet
+                    if not self.mode or (self.overlays and not self.passive):
+                        continue
+                    if down and self.sensor_raw and \
+                            max(abs(self.raw[0] - self.sensor_raw[0]), abs(self.raw[1] - self.sensor_raw[1])) > self.radius * 2:
                         continue
                     if down and not self.finger:
                         threading.Thread(target=self.finger_down, daemon=True).start()
@@ -311,6 +375,17 @@ class Bridge:
             threading.Thread(target=self.handle, args=(c,), daemon=True).start()
 
     def handle(self, c):
+        try:
+            self.serve_client(c)
+        except OSError as e:            # fprintd went away mid-operation
+            log('client:', e)
+        if self.client is c:
+            if self.mode:
+                self.cancel()
+            self.client = None
+        c.close()
+
+    def serve_client(self, c):
         f = c.makefile('r')
         for line in f:
             p = line.split()
@@ -330,12 +405,24 @@ class Bridge:
                     self.cancel()
                 else:
                     self.send('ERROR unknown')
-        if self.client is c:
-            if self.mode:
-                self.cancel()
-            self.client = None
-        c.close()
 
 
 if __name__ == '__main__':
-    Bridge().serve()
+    b = Bridge()
+
+    def stop(*_):
+        # Close the HAL properly: a HAL killed in a session leaves the TA holding
+        # it, and the next session is refused (error 1003) until a reboot
+        log('stopping')
+        try:
+            b.mode = None
+            b.hal.stdin.write('cancel\nquit\n')
+            b.hal.stdin.flush()
+            b.hal.wait(timeout=5)
+        except Exception:
+            pass
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    b.serve()

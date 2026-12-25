@@ -7,6 +7,8 @@ Before=fprintd.service
 [Service]
 ExecStart=/usr/local/sbin/gts7xl-fpbridge
 Restart=on-failure
+KillMode=mixed
+TimeoutStopSec=10
 
 [Install]
 WantedBy=multi-user.target

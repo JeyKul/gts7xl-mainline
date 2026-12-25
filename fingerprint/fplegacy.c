@@ -272,6 +272,26 @@ static void *client(void *arg)
 	return NULL;
 }
 
+/*
+ * Power the GW9558, pulse its reset and vote the SE7 SPI clock (Samsung's
+ * goodix_fp ioctls), for as long as this daemon, and so the TA, lives: the TA
+ * configures the sensor once, and a power cycle under a loaded TA makes every
+ * later session fail (error 1003).
+ */
+static int sensor_on(void)
+{
+	int fd = open("/dev/goodix_fp", O_RDWR | O_CLOEXEC);
+	uint32_t hz = 25000000;
+
+	if (fd < 0) {
+		perror("fplegacy: /dev/goodix_fp");
+		return -1;
+	}
+	if (ioctl(fd, _IO('g', 7)) || ioctl(fd, _IO('g', 2)) || ioctl(fd, _IOW('g', 5, uint32_t), &hz))
+		perror("fplegacy: sensor power");
+	return fd;	/* kept open: closing it drops the votes */
+}
+
 int main(int argc, char **argv)
 {
 	struct sockaddr_un sa = { .sun_family = AF_UNIX };
@@ -280,6 +300,7 @@ int main(int argc, char **argv)
 
 	if (argc > 2)
 		image_dir = argv[2];
+	sensor_on();
 	qsee = open("/dev/gts7xl-qsee", O_RDWR | O_CLOEXEC);
 	if (qsee < 0) {
 		perror("fplegacy: /dev/gts7xl-qsee");

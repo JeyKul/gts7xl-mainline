@@ -2,6 +2,15 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25 late: fingerprint through fprintd, lock screen unlock works
+
+- Galaxy Companion's fingerprint page is a plain fprintd client (upstream agcarbajo main 13ed9f7; its "Test" needs fprintd's matched-name patch, not packaged on Arch). gts7xlwifi profile: "-fingerprint" -> "fingerprint" (on the tablet; upstream profile still has the minus).
+- libfprint 1.94.100 + driver gts7xl (fingerprint/libfprint/0001-*.patch): virtual device (FP_GTS7XL_BRIDGE via /etc/systemd/system/fprintd.service.d/gts7xl.conf), mark it 'optional' in meson or it registers twice. Cross-built on the PC: arch/sysroot = tablet's /usr/include + /usr/lib/*.so* + pkgconfig, arch/aarch64-alarm.cross (--sysroot + -B$SR/usr/lib, qemu exe_wrapper, -Wno-redundant-decls), only target libfprint-2.so.2.0.0 (tests trip GCC 16 / glibc 2.43 headers). Installed over /usr/lib/libfprint-2.so.2.0.0 (stock kept as .stock).
+- gts7xl-fpbridge (root, services gts7xl-fplegacy + gts7xl-fpbridge): HAL session, overlay events socket. Lock screen: GNOME's grab hides touches from the extension -> extension reports PASSIVE 1 and the bridge watches evdev, filtered by the sensor's raw touch position it learned from an unlocked touch (/var/lib/gts7xl-fp/sensor-touch, 2649 901). Sensor at panel (2661, 876) in transform 0 = 13.3 mm from the charging-port edge, centred (stock DT position).
+- Gotchas: never kill the HAL (cancel + quit on SIGTERM); never power-cycle the sensor under a loaded TA (sensor power now held by fplegacy) - both leave every later session at error 1003 until reboot. fp-setup must not rbind /sys (umount -l of that copy unmounted the host's /sys/fs/cgroup: nothing could start; fixed with a tmpfs /sys + rslave binds). Don't build on the tablet (froze GNOME).
+- pacman -Syu done 2026-12-25 with linux-gts7xl ignored (systemd 263, fprintd 1.94.5).
+- Open: fprintd matched-name patch for Companion's Test, sudo/polkit PAM, packaging (chroot under /home/jey/fp, kernel fp-series into main), upstream profile flip, KDE overlay.
+
 ## 2026-12-25 night: FINGERPRINT ENROLL RUNS ON MAINLINE (TA captures)
 
 Samsung's stock HAL in the bionic chroot, TA securefp over the legacy QSEECOM path (src/linux-74 branch fp-test, patches in linux-patches/wip/fp-series):
