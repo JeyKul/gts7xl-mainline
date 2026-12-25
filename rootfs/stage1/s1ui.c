@@ -1551,11 +1551,18 @@ static const unsigned speed_col[3] = { 0x4acc60, 0x0ccca7, 0x0bafcb };
 
 static int ring_cx, ring_cy, ring_ri, ring_ro, ring_mode;
 
+
+/* Head angle of the turning ring at time t: one turn every 1.4 s */
+static float ring_head(double t)
+{
+	return (float)(t / 1.4 - (long)(t / 1.4)) * 2 * 3.14159265f;
+}
+
 /* One animation step: only the ring's box is redrawn and sent */
 static void charger_frame(double t)
 {
 	int x0 = ring_cx - ring_ro - 2, y0 = ring_cy - ring_ro - 2, n = 2 * ring_ro + 5;
-	float head = (float)(t / 1.4 - (long)(t / 1.4)) * 2 * 3.14159265f;
+	float head = ring_head(t);
 
 	/* Clear the ring band only, the number inside stays */
 	for (int y = y0; y < y0 + n; y++)
@@ -1591,7 +1598,8 @@ static void draw_charger(int pct, const char *status, long ma, long mv, double b
 	int cx = fbw / 2, cy = fbh / 2;
 	ring_cx = cx; ring_cy = cy; ring_ri = (int)(144 * sc); ring_ro = (int)(176 * sc);
 	ring_mode = mode > 2 ? 2 : mode < 0 ? 0 : mode;
-	spin_ring(cx, cy, ring_ri, ring_ro, 0, speed_col[ring_mode]);
+	/* Where the animation is now, so the full redraw does not make it jump */
+	spin_ring(cx, cy, ring_ri, ring_ro, ring_head(now_s()), speed_col[ring_mode]);
 
 	/* Percentage in the ring, the sign smaller like the stock digits */
 	char num[8];
