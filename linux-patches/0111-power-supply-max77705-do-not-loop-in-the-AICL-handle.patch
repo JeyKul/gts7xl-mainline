@@ -1,0 +1,50 @@
+From 21ef1611f9738676e205bbb6c5bdb63a95c3ac96 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 22:03:39 +0100
+Subject: [PATCH 111/112] power: supply: max77705: do not loop in the AICL
+ handler without input
+
+The AICL interrupt handler lowers the CHGIN input limit until AICL
+reports OK. With no valid input, for instance while the charger boosts
+VBUS for an OTG device, AICL never reports OK: the loop runs forever,
+wrapping the limit around at zero. It runs nested in the MAX77705 top
+interrupt thread, so every other MAX77705 interrupt (USB-C controller
+included) is held up for as long as the tablet sources VBUS.
+
+Stop when CHGIN is not valid, and at the lowest limit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ drivers/power/supply/max77705_charger.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/drivers/power/supply/max77705_charger.c b/drivers/power/supply/max77705_charger.c
+index 9989b4742fa0..8c66143f3813 100644
+--- a/drivers/power/supply/max77705_charger.c
++++ b/drivers/power/supply/max77705_charger.c
+@@ -54,10 +54,21 @@ static irqreturn_t max77705_aicl_irq(int irq, void *irq_drv_data)
+ 	// irq is fiered at the end of current decrease sequence too
+ 	// early check AICL_I bit to guard against that excess irq call
+ 	while (!(irq_status & BIT(MAX77705_AICL_I))) {
++		/*
++		 * No valid input (e.g. while boosting VBUS for OTG): AICL never
++		 * reports OK, and looping here would hold up every MAX77705
++		 * interrupt, since this runs nested in the top's IRQ thread.
++		 */
++		if (!(irq_status & MAX77705_CHGIN_OK))
++			break;
++
+ 		err = regmap_field_read(chg->rfield[MAX77705_CHG_CHGIN_LIM], &regval);
+ 		if (err < 0)
+ 			return IRQ_HANDLED;
+ 
++		/* At the floor already: wrapping would set the highest limit */
++		if (!regval)
++			break;
+ 		regval--;
+ 
+ 		err = regmap_field_write(chg->rfield[MAX77705_CHG_CHGIN_LIM], regval);
+-- 
+2.98.0
+

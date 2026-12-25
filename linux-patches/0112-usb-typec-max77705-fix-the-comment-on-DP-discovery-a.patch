@@ -1,0 +1,33 @@
+From 484a68a2b90c029fe9eb3810ff7d629b85ea0153 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 22:03:40 +0100
+Subject: [PATCH 112/112] usb: typec: max77705: fix the comment on DP discovery
+ as source
+
+As source the firmware discovers by itself; the unanswered mailbox seen
+there was the charger's AICL handler holding up all MAX77705 interrupts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ drivers/usb/typec/max77705_usbc.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 2d03067014ed..e2ccb9fa5bfc 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -1682,8 +1682,8 @@ static void max77705_usbc_dp_status(struct max77705_usbc *u, u8 sub)
+ 
+ /*
+  * As sink and DFP the firmware waits for the AP's Discover Identity
+- * (alternate.c:1198-1203). Not as source: a hub powered by the tablet
+- * never answers it there and the mailbox stops responding. PSRDY can lag
++ * (alternate.c:1198-1203). As source it discovers by itself and only
++ * reports Discover Modes; the AP takes over from there. PSRDY can lag
+  * the last interrupt of an attach, and a request sent right after the
+  * contract can go unanswered, so retry a few times.
+  */
+-- 
+2.98.0
+

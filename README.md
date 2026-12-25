@@ -69,7 +69,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | Waydroid | ✅ | binder via binderfs, PSI, nftables NAT, and what Android's netd needs (policy routing, legacy iptables tables): apps and internet at full speed |
 | USB gadget (serial, network) | ✅ | |
 | USB host | ✅ | USB 2.0, automatic roles through the MAX77705 Type-C driver (`max77705_usbc`): OTG VBUS for sticks, hubs and headsets, a charger on a hub charges and keeps host. Tray applet "USB-C" picks the gadget mode. See `docs/usbc-dp-research.md` |
-| DisplayPort over USB-C | 🟡 | HDMI through a USB-C hub with its charger: picture up to 4K60 (2 lanes, pin D) and audio ("HDMI" output), automatic on plug-in, both plug orientations. USB 3 next to DP (0110: hub at SuperSpeed Plus, USB 3 network adapter at 5 Gbps). Some hubs need a power cycle after a replug; no DP when the tablet powers the hub. See `docs/usbc-dp-research.md` |
+| DisplayPort over USB-C | 🟡 | HDMI through a USB-C hub: picture up to 4K60 (2 lanes, pin D) and audio ("HDMI" output), automatic on plug-in, both plug orientations. USB 3 next to DP (0110: hub at SuperSpeed Plus, USB 3 network adapter at 5 Gbps). Also without the hub's charger, the tablet powering it (0111). Some hubs need a power cycle after a replug. See `docs/usbc-dp-research.md` |
 
 ### Power
 

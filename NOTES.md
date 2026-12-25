@@ -2,6 +2,12 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25 night: DP with the tablet powering the hub (0111)
+
+- Cause of "as source the firmware never discovers / mailbox stops answering": mainline max77705_charger's AICL handler loops (lower CHGIN_LIM, msleep, until AICL OK) and never ends without an input, e.g. while boosting OTG VBUS. It runs nested in the MAX77705 top IRQ thread (irq/164-max77705 stuck in D in max77705_aicl_irq), so no MAX77705 interrupt was delivered while sourcing: no APCmdRes (mailbox "timeouts" with the reply sitting in 0x51), no VDM events, no detach. INTB (PM8150L gpio11) stayed low, INTSRC 0x08 pending.
+- Fix 0111: break without CHGIN_OK and at limit 0. With it the firmware discovers by itself as source; the driver's existing Modes -> Enter flow does the rest: pin D, USB3 SuperSpeed Plus and HPD with the dock unpowered. Upstream-worthy.
+- Also fixes the TODO "input limit sawtooth while the boost runs" and the missing detach interrupt as source.
+
 ## 2026-12-25 night: USB 3 works (0110)
 
 - Two stacked causes: sm8250-samsung-common.dtsi forces USB 2 (UTMI pipe clock, no usb3-phy, high-speed); and every USB3 attempt set maximum-speed = "super-speed" like stock, which makes dwc3 (DWC31) write LLUCTL(0xd024) for force-Gen1: outside sm8250.dtsi's 0xcd00 window -> oops in probe at boot (looked like a silent splash hang); with the window enlarged to stock's 0xd93c the access hangs the bus. Without maximum-speed (as RB5) it works: dock hub 05e3:0625 at SuperSpeed Plus Gen 2x1, r8153 at 5 Gbps, DP at the same time.
