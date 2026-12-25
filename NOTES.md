@@ -2,12 +2,19 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25 night: USB 3 works (0110)
+
+- Two stacked causes: sm8250-samsung-common.dtsi forces USB 2 (UTMI pipe clock, no usb3-phy, high-speed); and every USB3 attempt set maximum-speed = "super-speed" like stock, which makes dwc3 (DWC31) write LLUCTL(0xd024) for force-Gen1: outside sm8250.dtsi's 0xcd00 window -> oops in probe at boot (looked like a silent splash hang); with the window enlarged to stock's 0xd93c the access hangs the bus. Without maximum-speed (as RB5) it works: dock hub 05e3:0625 at SuperSpeed Plus Gen 2x1, r8153 at 5 Gbps, DP at the same time.
+- Method that finally worked: runtime DT changeset module (research/usb3-hang/usb3ov) + unbind/bind dwc3-qcom-legacy (the bound glue here; dwc3-qcom is the flattened one) with paced dev_info steps, instead of boot kernels. Also research/usb3-hang/qmptest (phy_init on the QMP USB3 phy by hand: works).
+- Red herrings: GCC 0xf060 pipe mux (left at PHY source, not the cause; phy-mux patch parked on branch wip-usb3-dec25), QMP power-domain (added anyway, it is the right domain), fw_devlink=permissive (hangs by itself, don't), msleep in typec_switch_set paths (atomic).
+- Open: gadget mode to the PC at SS (not tested yet), PS5169 tuning vs Samsung's QMP init table, the earlier sections' DSI hang with DP.
+
 ## 2026-12-25 evening: DSI stuck after keyboard detach with DP active (intermittent)
 
 - Once: HDMI dock active, keyboard detached (only SW_TABLET_MODE changes, no SW_LID) -> internal panel black, KDE listed it, external went blue; KWin "Atomic commit failed: EBUSY", dmesg "enc35 frame done timeout", "_dpu_encoder_phys_cmd_wait_for_idle id:35 pp:0 kickoff timeout", "intf1 ctl start interrupt wait failed". Panel comes up (tcon ready) but cmd-mode kickoff never completes; stays dead even with DP disabled, until reboot.
 - After reboot not reproducible: DSI off/on and rotation with DP active, and keyboard detach, all fine. Next time: grab dmesg + /sys/kernel/debug/dri/2/state before touching anything.
 - USB3 through the dock: cause found: sm8250-samsung-common.dtsi limits usb_1 to USB2 (qcom,select-utmi-as-pipe-clk, dwc3 without usb3-phy, high-speed); QMP usb_init is never called (DBG prints: usb_init_count 0). Both plug orientations fail the same; PS5169 regs and init table match stock.
-- Giving the USB3 PHY back (DT) hangs the boot silently before rootfs (twice; last_kmsg only has XBL/ABL, which exits normally; pstore never holds our console). GCC 0xf060 (USB3 prim pipe mux) reads 0 = PHY source as firmware leaves it, branch 0xf05c off; stock parks it on XO (2) until the PHY PLL locks and mainline gcc-sm8250 has no mux. Adding a phy-mux parked on XO did NOT fix the hang. dwc3-qcom as blacklisted module: QMP never probes (fw_devlink with dwc3), system still hangs ~30 s. Work saved on linux-74 branch wip-usb3-dec25. Tools: research/usb3-hang/peek (read-only /dev/mem; IO_STRICT_DEVMEM is off).
+- (Solved later, see above.) Giving the USB3 PHY back (DT) hangs the boot silently before rootfs (twice; last_kmsg only has XBL/ABL, which exits normally; pstore never holds our console). GCC 0xf060 (USB3 prim pipe mux) reads 0 = PHY source as firmware leaves it, branch 0xf05c off; stock parks it on XO (2) until the PHY PLL locks and mainline gcc-sm8250 has no mux. Adding a phy-mux parked on XO did NOT fix the hang. dwc3-qcom as blacklisted module: QMP never probes (fw_devlink with dwc3), system still hangs ~30 s. Work saved on linux-74 branch wip-usb3-dec25. Tools: research/usb3-hang/peek (read-only /dev/mem; IO_STRICT_DEVMEM is off).
 - Next idea: keep dwc3 USB2-only in DT and bring the USB3 PHY up by hand, or find what downstream does first (dwc3-msm only powers the SS PHY on cable attach; Samsung QMP init table).
 
 ## 2026-12-25 late: fingerprint through fprintd, lock screen unlock works

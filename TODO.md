@@ -104,6 +104,7 @@ See the status tables in `README.md`.
 - [ ] USB-C: charger input limit reads a sawtooth while the boost runs
 - [ ] USB-C: tray app (`org.gts7xl.usbmode`) check in Plasma; manual role swap (op 0x37) not done
 - [x] DP alt mode / HDMI: automatic, both orientations, 4K60, audio (0055-0059, 2026-11-07)
+- [x] USB 3 next to DP through a dock (0110, 2026-12-25)
 - [ ] DP: tablet as power source (hub without charger): firmware never discovers, Discover Identity jams the mailbox
 - [ ] DP: hub sometimes needs a power cycle after a tablet-side replug (phone recovers on the same hub)
 - [ ] USB 3 on pin D: dwc3 built in, QMP a module, so dwc3 times out on deferred probe

@@ -1,0 +1,63 @@
+From 0746179bc41d1c42cb83a30912f5242cf45ec947 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 21:41:48 +0100
+Subject: [PATCH] arm64: dts: qcom: sm8250-samsung-gts7xlwifi: enable USB 3
+
+sm8250-samsung-common.dtsi limits usb_1 to USB 2.0 for the S20 family
+(UTMI as pipe clock, no USB3 PHY, high-speed). On the Tab S7+ the combo
+PHY's USB3 lanes go through the PS5169 redriver next to DP, so give dwc3
+its USB3 PHY back.
+
+Leave maximum-speed unset: with "super-speed" dwc3 applies the DWC31
+LLUCTL force-Gen1 setting at 0xd024, outside the 0xcd00 register window
+of sm8250.dtsi (oops in probe, the boot never gets anywhere), and with a
+larger window the access hangs the bus. Also put the QMP PHY in the
+USB30_PRIM_GDSC domain it lives in.
+
+A USB-C dock now enumerates its hub at SuperSpeed Plus next to DP.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ .../boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index 8d50f1de3448..55e1488231e9 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -1619,7 +1619,22 @@ reset-pins {
+ 	};
+ };
+ 
++/*
++ * sm8250-samsung-common.dtsi limits the S20 family to USB 2.0 (UTMI as pipe
++ * clock, no USB3 PHY, high-speed). Here the combo PHY's USB3 half sits behind
++ * the PS5169 redriver, next to DP: give it back. No maximum-speed: with
++ * "super-speed" dwc3 does the DWC31 LLUCTL force-Gen1 access, which is outside
++ * sm8250.dtsi's register window (oops), and hangs the bus when mapped; the
++ * QMP is Gen1 only anyway.
++ */
++&usb_1 {
++	/delete-property/ qcom,select-utmi-as-pipe-clk;
++};
++
+ &usb_1_dwc3 {
++	/delete-property/ maximum-speed;
++	phys = <&usb_1_hsphy>, <&usb_1_qmpphy QMP_USB43DP_USB3_PHY>;
++	phy-names = "usb2-phy", "usb3-phy";
+ 	dr_mode = "otg";
+ 	usb-role-switch;
+ 	role-switch-default-mode = "peripheral";
+@@ -1704,6 +1719,8 @@ vreg_l18a_0p91: ldo18 {
+ };
+ 
+ &usb_1_qmpphy {
++	/* In the USB3 controller's power domain */
++	power-domains = <&gcc USB30_PRIM_GDSC>;
+ 	vdda-phy-supply = <&vreg_l18a_0p91>;
+ 	vdda-pll-supply = <&vreg_l9a_1p2>;
+ 	mode-switch;
+-- 
+2.98.0
+
