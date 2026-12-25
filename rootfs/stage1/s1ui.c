@@ -1466,21 +1466,56 @@ static void ttf_center(int y, const char *s, float px, unsigned c)
 	ttf_text((fbw - ttf_width(s, px)) / 2, y, s, px, c);
 }
 
-/* Ring of radius r and width w, the first frac of it (clockwise from the top) in on */
-static void ring(int cx, int cy, float r, float w, float frac, unsigned on, unsigned off)
+/*
+ * The stock charging ring (/system/media/charging_vi_level*.spi, measured from
+ * the frames): a gradient arc in the speed colour with a round head, fading over
+ * 330 degrees into the grey track, turning clockwise. Same place and size as the
+ * bootloader's charging icon (r 144..176 at 2800x1752), so the screens join up.
+ */
+static const unsigned char ring_fade[24] = {	/* 15 degree steps behind the head, /255 */
+	255, 252, 250, 250, 245, 242, 240, 227, 224, 214, 196, 186,
+	173, 163, 140, 117, 99, 69, 43, 33, 18, 13, 0, 0 };
+#define TRACK_GREY 0x6c6c6c
+
+static unsigned mix(unsigned a, unsigned b, int t)	/* t/255 of b over a */
 {
-	int ext = (int)(r + w);
+	unsigned r = 0;
+	for (int sh = 0; sh < 24; sh += 8)
+		r |= ((((a >> sh) & 255) * (255 - t) + ((b >> sh) & 255) * t) / 255) << sh;
+	return r;
+}
+
+static void spin_ring(int cx, int cy, float ri, float ro, float head, unsigned col)
+{
+	const float pi2 = 2 * 3.14159265f, mid = (ri + ro) / 2, half = (ro - ri) / 2;
+	float hx = cx + mid * __builtin_sinf(head), hy = cy - mid * __builtin_cosf(head);
+	int ext = (int)ro + 2;
+
 	for (int y = cy - ext; y <= cy + ext; y++)
 		for (int x = cx - ext; x <= cx + ext; x++) {
 			float dx = x - cx + 0.5f, dy = y - cy + 0.5f;
 			float d = __builtin_sqrtf(dx * dx + dy * dy);
-			float cov = w / 2 - __builtin_fabsf(d - r) + 0.5f;
-			if (cov <= 0)
+			float cov = half - __builtin_fabsf(d - mid) + 0.5f;
+			/* Round head: a disc at the end of the coloured arc */
+			float ex = x + 0.5f - hx, ey = y + 0.5f - hy;
+			float cap = half - __builtin_sqrtf(ex * ex + ey * ey) + 0.5f;
+			if (cov <= 0 && cap <= 0)
 				continue;
-			float ang = __builtin_atan2f(dx, -dy);	/* 0 at the top, clockwise */
-			if (ang < 0)
-				ang += 2 * 3.14159265f;
-			blend(x, y, ang < frac * 2 * 3.14159265f ? on : off, cov >= 1 ? 255 : (int)(cov * 255));
+			float ang = __builtin_atan2f(dx, -dy);
+			float behind = head - ang;	/* how far behind the head, 0..2pi */
+			while (behind < 0)
+				behind += pi2;
+			while (behind >= pi2)
+				behind -= pi2;
+			float f = behind / pi2 * 24;
+			int i = (int)f, t = i >= 23 ? 0 : ring_fade[i] + (int)((ring_fade[i + 1] - ring_fade[i]) * (f - i));
+			unsigned c = mix(TRACK_GREY, col, t);
+			float a = cov;
+			if (cap > a) {
+				a = cap;
+				c = col;
+			}
+			blend(x, y, c, a >= 1 ? 255 : (int)(a * 255));
 		}
 }
 
@@ -1507,9 +1542,33 @@ static void bolt(int cx, int cy, int h, unsigned c)
 		}
 }
 
-#define TEAL 0x0ec6a4
-#define TRACK 0x3a3a3a
+#ifndef CHARGER_GRID
+#define CHARGER_GRID 0
+#endif
 #define GREY 0x9a9a9a
+/* Speed colours of the stock levels 1-3: normal, fast (9 V PD), super fast (PPS) */
+static const unsigned speed_col[3] = { 0x4acc60, 0x0ccca7, 0x0bafcb };
+
+static int ring_cx, ring_cy, ring_ri, ring_ro, ring_mode;
+
+/* One animation step: only the ring's box is redrawn and sent */
+static void charger_frame(double t)
+{
+	int x0 = ring_cx - ring_ro - 2, y0 = ring_cy - ring_ro - 2, n = 2 * ring_ro + 5;
+	float head = (float)(t / 1.4 - (long)(t / 1.4)) * 2 * 3.14159265f;
+
+	/* Clear the ring band only, the number inside stays */
+	for (int y = y0; y < y0 + n; y++)
+		for (int x = x0; x < x0 + n; x++) {
+			float dx = x - ring_cx + 0.5f, dy = y - ring_cy + 0.5f, d = __builtin_sqrtf(dx * dx + dy * dy);
+			if (d > ring_ri - 3 && x >= 0 && y >= 0 && x < fbw && y < fbh)
+				((unsigned *)(fb + y * stride))[x] = 0;
+		}
+	spin_ring(ring_cx, ring_cy, ring_ri, ring_ro, head, speed_col[ring_mode]);
+	for (int y = y0 < 0 ? 0 : y0; y < y0 + n && y < fbh; y++)
+		memcpy(scanout + y * stride + x0 * 4, fb + y * stride + x0 * 4, n * 4);
+	flush_frame();
+}
 
 /* mode: 0 normal, 1 fast (9 V PD), 2 super fast (PPS direct charging) */
 static void draw_charger(int pct, const char *status, long ma, long mv, double bt, int mode, const char *note)
@@ -1527,19 +1586,22 @@ static void draw_charger(int pct, const char *status, long ma, long mv, double b
 		text_center(fbh - 200, note ? note : "Hold the power key to start", 0x808080, 3);
 		goto done;
 	}
-	int cx = fbw / 2, cy = fbh * 2 / 5;
-	float r = fbw * 0.21f;
-	ring(cx, cy, r, r * 0.12f, pct < 0 ? 0 : pct / 100.0f, pct < 15 && !full ? WARN : TEAL, TRACK);
+	/* The bootloader's icon geometry, scaled from its 2800 px wide layout */
+	float sc = (fbw > fbh ? fbw : fbh) / 2800.0f;
+	int cx = fbw / 2, cy = fbh / 2;
+	ring_cx = cx; ring_cy = cy; ring_ri = (int)(144 * sc); ring_ro = (int)(176 * sc);
+	ring_mode = mode > 2 ? 2 : mode < 0 ? 0 : mode;
+	spin_ring(cx, cy, ring_ri, ring_ro, 0, speed_col[ring_mode]);
 
 	/* Percentage in the ring, the sign smaller like the stock digits */
 	char num[8];
 	snprintf(num, sizeof(num), pct < 0 ? "--" : "%d", pct);
-	float big = r * 0.62f, small = big * 0.42f;
-	int wn = ttf_width(num, big), wp = ttf_width("%", small), x = cx - (wn + wp) / 2;
-	x = ttf_text(x, cy + (int)(big * 0.36f), num, big, FG);
-	ttf_text(x + 4, cy + (int)(big * 0.36f), "%", small, FG);
+	float big = 120 * sc, small = 54 * sc;
+	int wn = ttf_width(num, big), wp = ttf_width("%", small), x = cx - (wn + wp) / 2, base = cy + (int)(big * 0.36f);
+	x = ttf_text(x, base, num, big, FG);
+	ttf_text(x + 4, base, "%", small, FG);
 
-	int y = cy + (int)(r * 1.12f) + 140;
+	int y = cy + ring_ro + (int)(110 * sc);
 	if (mv <= 0)
 		snprintf(l, sizeof(l), "Reading the battery...");
 	else if (full)
@@ -1548,19 +1610,40 @@ static void draw_charger(int pct, const char *status, long ma, long mv, double b
 		snprintf(l, sizeof(l), "%s", mode == 2 ? "Super fast charging" : mode ? "Fast charging" : "Charging");
 	else
 		snprintf(l, sizeof(l), "%s", status[0] ? status : "Not charging");
+	float tp = 52 * sc;
 	if (mode && !full && ma > 0) {
-		int w = ttf_width(l, 64);
-		bolt((fbw - w) / 2 - 50, y - 22, 64, TEAL);
-		ttf_text((fbw - w) / 2 + 10, y, l, 64, FG);
+		int w = ttf_width(l, tp);
+		bolt((fbw - w) / 2 - (int)(tp * 0.75f), y - (int)(tp * 0.36f), (int)tp, speed_col[ring_mode]);
+		ttf_text((fbw - w) / 2 + (int)(tp * 0.15f), y, l, tp, FG);
 	} else {
-		ttf_center(y, l, 64, FG);
+		ttf_center(y, l, tp, FG);
 	}
 	if (mv > 0) {
 		snprintf(l, sizeof(l), "%.2f A   %.2f V   %.0f\xb0" "C", ma / 1000.0, mv / 1000.0, bt);
-		/* stb_truetype takes code points; the degree sign is one byte here */
-		ttf_center(y + 90, l, 44, GREY);
+		ttf_center(y + (int)(80 * sc), l, 38 * sc, GREY);
 	}
-	ttf_center(fbh - 180, note ? note : "Hold the power key to start", 44, 0x707070);
+	ttf_center(fbh - (int)(90 * sc), note ? note : "Hold the power key to start", 36 * sc, 0x707070);
+	if (getenv("S1UI_GRID") || !access("/s1/grid", F_OK) || CHARGER_GRID) {
+		/* Measuring aid: grid in panel pixels, labelled every 500 */
+		for (int gx = 0; gx < fbw; gx += 100)
+			for (int gy = 0; gy < fbh; gy++)
+				blend(gx, gy, gx % 500 ? 0x303030 : 0x806000, 255);
+		for (int gy = 0; gy < fbh; gy += 100)
+			for (int gx = 0; gx < fbw; gx++)
+				blend(gx, gy, gy % 500 ? 0x303030 : 0x806000, 255);
+		for (int g = 0; g < fbw || g < fbh; g += 500) {
+			char t[16];
+			snprintf(t, sizeof(t), "%d", g);
+			if (g < fbw)
+				ttf_text(g + 6, 40, t, 32, 0xc09000);
+			if (g < fbh && g)
+				ttf_text(6, g - 8, t, 32, 0xc09000);
+		}
+		rect(cx - 60, cy, 121, 3, 0xff4040);
+		rect(cx, cy - 60, 3, 121, 0xff4040);
+		snprintf(l, sizeof(l), "%dx%d  centre %d,%d  r %d..%d", fbw, fbh, cx, cy, ring_ri, ring_ro);
+		ttf_text(20, fbh - 40, l, 36, 0xc09000);
+	}
 done:
 	present();
 	/* Test aid: S1UI_DUMP=<file> saves each frame as raw XRGB */
@@ -1635,7 +1718,12 @@ static int charger(void)
 			int left = (int)((until - now_s()) * 1000) + 1;
 			if (pressed)
 				left = left > 100 ? 100 : left;
+			/* The ring turns while the screen is on */
+			if (screen_lit && left > 33)
+				left = 33;
 			poll(pf, npwr, left);
+			if (screen_lit && now_s() < lit_until)
+				charger_frame(now_s());
 			for (int i = 0; i < npwr; i++) {
 				struct input_event ev;
 				while (read(pwr_fd[i], &ev, sizeof(ev)) == sizeof(ev)) {
@@ -1683,7 +1771,7 @@ int main(int argc, char **argv)
 		return charger();
 	if (argc > 4 && !strcmp(argv[1], "--charger-preview")) {
 		/* Development aid: draw one frame off screen (see S1UI_DUMP) */
-		fbw = 1752; fbh = 2800; stride = fbw * 4; fb_size = stride * fbh;
+		fbw = 2800; fbh = 1752; stride = fbw * 4; fb_size = stride * fbh;
 		fb = malloc(fb_size); scanout = malloc(fb_size);
 		draw_charger(atoi(argv[2]), "Charging", atol(argv[3]), 4012, 27.4, atoi(argv[4]), NULL);
 		return 0;
