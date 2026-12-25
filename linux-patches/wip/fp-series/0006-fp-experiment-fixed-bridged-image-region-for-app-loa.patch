@@ -1,0 +1,121 @@
+From b7e4f74a6e364daf2fcdab7df48b1dae5c3e8ac1 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:09:36 +0100
+Subject: [PATCH 06/10] fp experiment: fixed bridged image region for app loads
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    |  7 +++
+ drivers/misc/gts7xl-qsee.c                    | 49 ++++++++++++++++++-
+ 2 files changed, 55 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index 601f8d2f238f..31b70907bc8f 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -1770,6 +1770,13 @@ fps_default: fps-default-state {
+  * qseecom pools. The 32 MB default is not enough for them.
+  */
+ &{/reserved-memory} {
++	/* Fingerprint experiment: fixed, bridged image pool like stock's qseecom heap */
++	qsee_region: qsee-region@e0000000 {
++		compatible = "gts7xl,qsee-region";
++		reg = <0x0 0xe0000000 0x0 0x1c00000>;
++		no-map;
++	};
++
+ 	linux,cma {
+ 		compatible = "shared-dma-pool";
+ 		reusable;
+diff --git a/drivers/misc/gts7xl-qsee.c b/drivers/misc/gts7xl-qsee.c
+index 6be23803b124..f550660cd007 100644
+--- a/drivers/misc/gts7xl-qsee.c
++++ b/drivers/misc/gts7xl-qsee.c
+@@ -17,6 +17,8 @@
+ #include <linux/mm.h>
+ #include <linux/miscdevice.h>
+ #include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
+ #include <linux/mutex.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/platform_device.h>
+@@ -64,6 +66,18 @@ struct gts7xl_qsee_load {
+ static struct qcom_tzmem_pool *pool;
+ static void *qsee_log;
+ static struct platform_device *dmadev;
++/*
++ * Experiment: stock qseecom places app images in a fixed pool covered by one
++ * SHM bridge created at init. With "region", images go to the start of the
++ * reserved node gts7xl,qsee-region, bridged once as a whole.
++ */
++static bool region;
++module_param(region, bool, 0444);
++static phys_addr_t region_pa;
++static size_t region_size;
++static void *region_va;
++static u64 region_bridge;
++
+ static bool plain_cma;
+ module_param(plain_cma, bool, 0644);
+ MODULE_PARM_DESC(plain_cma, "app images from plain CMA, without an SHM bridge (experiment)");
+@@ -96,7 +110,17 @@ static long gts7xl_qsee_ioctl(struct file *file, unsigned int cmd, unsigned long
+ 		if (!l.mdt_len || l.mdt_len > l.img_len || l.img_len > GTS7XL_QSEE_IMAGE_MAX)
+ 			return -EINVAL;
+ 		guard(mutex)(&lock);
+-		if (plain_cma) {
++		if (region_va) {
++			if (l.img_len > region_size)
++				return -E2BIG;
++			pr_info("gts7xl-qsee: load %u bytes (mdt %u) at %pa, bridged region\n",
++				l.img_len, l.mdt_len, &region_pa);
++			if (copy_from_user(region_va, u64_to_user_ptr(l.image), l.img_len))
++				ret = -EFAULT;
++			else
++				ret = qcom_scm_qseecom_app_load_pa(region_pa, l.mdt_len, l.img_len,
++								   l.library, &l.app_id);
++		} else if (plain_cma) {
+ 			dma_addr_t pa;
+ 			size_t sz = PAGE_ALIGN(l.img_len);
+ 
+@@ -244,6 +268,25 @@ static int __init gts7xl_qsee_init(void)
+ 	pool = qcom_tzmem_pool_new(&config);
+ 	if (IS_ERR(pool))
+ 		return PTR_ERR(pool);
++	if (region) {
++		struct device_node *np = of_find_compatible_node(NULL, NULL, "gts7xl,qsee-region");
++		struct resource r;
++
++		if (np && !of_address_to_resource(np, 0, &r)) {
++			region_pa = r.start;
++			region_size = resource_size(&r);
++			region_va = memremap(region_pa, region_size, MEMREMAP_WC);
++			ret = region_va ? qcom_tzmem_shm_bridge_create(region_pa, region_size,
++								       &region_bridge) : -ENOMEM;
++			pr_info("gts7xl-qsee: region %pa + %zu, bridge %d\n", &region_pa,
++				region_size, ret);
++			if (ret && region_va) {
++				memunmap(region_va);
++				region_va = NULL;
++			}
++		}
++		of_node_put(np);
++	}
+ 	ret = misc_register(&gts7xl_qsee_misc);
+ 	if (ret)
+ 		qcom_tzmem_pool_free(pool);
+@@ -254,6 +297,10 @@ module_init(gts7xl_qsee_init);
+ static void __exit gts7xl_qsee_exit(void)
+ {
+ 	misc_deregister(&gts7xl_qsee_misc);
++	if (region_va) {
++		qcom_tzmem_shm_bridge_delete(region_bridge);
++		memunmap(region_va);
++	}
+ 	qcom_tzmem_pool_free(pool);
+ 	platform_device_unregister(dmadev);
+ }
+-- 
+2.98.0
+

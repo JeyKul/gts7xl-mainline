@@ -1,0 +1,30 @@
+From 4c001b8e5a37cf1e45caafe4c8acdbca76ef8f3b Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:50:51 +0100
+Subject: [PATCH 10/10] fp experiment: response right after the request, as
+ stock's sb
+
+---
+ drivers/misc/gts7xl-qsee.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/misc/gts7xl-qsee.c b/drivers/misc/gts7xl-qsee.c
+index b9f84aa2f2ea..8ab41a8b6c56 100644
+--- a/drivers/misc/gts7xl-qsee.c
++++ b/drivers/misc/gts7xl-qsee.c
+@@ -226,7 +226,11 @@ static long gts7xl_qsee_ioctl(struct file *file, unsigned int cmd, unsigned long
+ 			 */
+ 			void *va = region_va + REGION_SB_OFF;
+ 			phys_addr_t pa = region_pa + REGION_SB_OFF;
+-			size_t off = PAGE_ALIGN(s.req_len);
++			/*
++			 * The response directly after the request, as in stock's shared
++			 * buffer: securefp rejects (status 51) a response that is not.
++			 */
++			size_t off = s.req_len;
+ 
+ 			if (REGION_SB_OFF + off + s.rsp_len > region_size)
+ 				return -E2BIG;
+-- 
+2.98.0
+

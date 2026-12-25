@@ -2,6 +2,17 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25 night: FINGERPRINT ENROLL RUNS ON MAINLINE (TA captures)
+
+Samsung's stock HAL in the bionic chroot, TA securefp over the legacy QSEECOM path (src/linux-74 branch fp-test, patches in linux-patches/wip/fp-series):
+- TZ takes the 18 MB securefp image and its 2 MB commands only from a pre-bridged fixed region (DT gts7xl,qsee-region at 0xe0000000, 40 MB, one SHM bridge at module init: `modprobe gts7xl-qsee region=1`). A per-allocation tzmem bridge gives SMC -22; plain CMA too (bridge required). Each app's image stays in place (bump allocator), command buffers above 32 MB, response right after the request.
+- fingerprint/fplegacy.c: socket daemon on /dev/gts7xl-qsee (same wire protocol as fpqsee), one thread per connection (the HAL keeps securefp and authhat open). Op 5 sends the response area too: THE fix for status 51 / TA death on op 0x5f — the HAL stages input in the response half of stock's shared buffer.
+- LD_PRELOAD libgts7xlprop.so (prop-shim.c): ro.hardware.keystore=mdfpp -> skeymast path for the HAT key (keymaster64 path fails). Gatekeeper: fp-hal `gkenroll <pin>` / `gkverify <pin>` through gatekeeper.mdfpp.so give the 69-byte HAT for `enroll <gid> <timeout>`.
+- Samsung request() at fingerprint_device offset 208: 22 = optHbmInterrupt (2 = sensor area lit at HBM -> capture, 1 = finger up), 35 = update_TSP_Status. Stock flow: touch IC scrub 15 (down) -> SystemUI HBM circle -> request(22, 2); scrub 16 (up) -> request(22, 1).
+- Tested: preenroll challenge, gk enroll/verify, enroll -> after `req 22 2` acquired 10001..10006 and msg 3 (enrolling, 100 left), same as the stock 4.19 kernel. Lookup (APP_LOOKUP) still fails for our loads (keymaster64 from UEFI is found).
+- Bring-up: fingerprint/tools/fpup.sh (mounts, modules, fplegacy), fpsys.sh (small /sys with lcd/panel from lcd_id), fpon.py (sensor power + SE7 clock). samsung-gw9558-tz probe at boot races the QUP clocks (core_2x stuck): reloaded in fpup.sh.
+- Next: real finger: white spot at HBM over the sensor + touch down/up -> req 22 2/1; then authenticate, fprintd bridge.
+
 ## 2026-12-25 evening: fingerprint, securefp DOES load on this TZ
 
 - Recovery is now the Samsung 4.19 TWRP (out/twrp-btrfs2.img; mainline TWRP saved as backup/recovery-mainline-20261225.img). From Linux: static repo/tools/rr.c (reboot("recovery")) gets there; `systemctl reboot recovery` over ssh did nothing.

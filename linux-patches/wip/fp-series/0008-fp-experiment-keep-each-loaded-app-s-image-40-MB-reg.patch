@@ -1,0 +1,98 @@
+From 1d8ad88463954de0238243a5943383b3035339d1 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:35:23 +0100
+Subject: [PATCH 08/10] fp experiment: keep each loaded app's image; 40 MB
+ region
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    |  2 +-
+ drivers/misc/gts7xl-qsee.c                    | 35 ++++++++++++-------
+ 2 files changed, 24 insertions(+), 13 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index 31b70907bc8f..8d50f1de3448 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -1773,7 +1773,7 @@ fps_default: fps-default-state {
+ 	/* Fingerprint experiment: fixed, bridged image pool like stock's qseecom heap */
+ 	qsee_region: qsee-region@e0000000 {
+ 		compatible = "gts7xl,qsee-region";
+-		reg = <0x0 0xe0000000 0x0 0x1c00000>;
++		reg = <0x0 0xe0000000 0x0 0x2800000>;
+ 		no-map;
+ 	};
+ 
+diff --git a/drivers/misc/gts7xl-qsee.c b/drivers/misc/gts7xl-qsee.c
+index 488b8b89010f..b9f84aa2f2ea 100644
+--- a/drivers/misc/gts7xl-qsee.c
++++ b/drivers/misc/gts7xl-qsee.c
+@@ -72,6 +72,8 @@ static struct platform_device *dmadev;
+  * reserved node gts7xl,qsee-region, bridged once as a whole.
+  */
+ static bool region;
++#define REGION_SB_OFF	(32U << 20)	/* images below, command buffers above */
++static size_t region_next;	/* TZ keeps using a loaded app's image: never reuse it */
+ module_param(region, bool, 0444);
+ static phys_addr_t region_pa;
+ static size_t region_size;
+@@ -111,15 +113,19 @@ static long gts7xl_qsee_ioctl(struct file *file, unsigned int cmd, unsigned long
+ 			return -EINVAL;
+ 		guard(mutex)(&lock);
+ 		if (region_va) {
+-			if (l.img_len > region_size)
++			phys_addr_t pa = region_pa + region_next;
++
++			if (region_next + l.img_len > REGION_SB_OFF)
+ 				return -E2BIG;
+ 			pr_info("gts7xl-qsee: load %u bytes (mdt %u) at %pa, bridged region\n",
+-				l.img_len, l.mdt_len, &region_pa);
+-			if (copy_from_user(region_va, u64_to_user_ptr(l.image), l.img_len))
++				l.img_len, l.mdt_len, &pa);
++			if (copy_from_user(region_va + region_next, u64_to_user_ptr(l.image), l.img_len))
+ 				ret = -EFAULT;
+ 			else
+-				ret = qcom_scm_qseecom_app_load_pa(region_pa, l.mdt_len, l.img_len,
++				ret = qcom_scm_qseecom_app_load_pa(pa, l.mdt_len, l.img_len,
+ 								   l.library, &l.app_id);
++			if (!ret)
++				region_next += ALIGN(l.img_len, SZ_1M);
+ 		} else if (plain_cma) {
+ 			dma_addr_t pa;
+ 			size_t sz = PAGE_ALIGN(l.img_len);
+@@ -213,18 +219,23 @@ static long gts7xl_qsee_ioctl(struct file *file, unsigned int cmd, unsigned long
+ 
+ 		guard(mutex)(&lock);
+ 		if (region_va) {
+-			/* Request then response in the bridged region, as stock's sb buffer */
++			/*
++			 * Request then response in the bridged region, as stock's sb
++			 * buffer, after the area app images are loaded from: TZ may keep
++			 * using an image's pages once the app runs.
++			 */
++			void *va = region_va + REGION_SB_OFF;
++			phys_addr_t pa = region_pa + REGION_SB_OFF;
+ 			size_t off = PAGE_ALIGN(s.req_len);
+ 
+-			if (off + s.rsp_len > region_size)
++			if (REGION_SB_OFF + off + s.rsp_len > region_size)
+ 				return -E2BIG;
+-			if (copy_from_user(region_va, u64_to_user_ptr(s.req), s.req_len) ||
+-			    copy_from_user(region_va + off, u64_to_user_ptr(s.rsp), s.rsp_len))
++			if (copy_from_user(va, u64_to_user_ptr(s.req), s.req_len) ||
++			    copy_from_user(va + off, u64_to_user_ptr(s.rsp), s.rsp_len))
+ 				return -EFAULT;
+-			ret = qcom_scm_qseecom_app_send_pa(s.app_id, region_pa, s.req_len,
+-							   region_pa + off, s.rsp_len);
+-			if (!ret && (copy_to_user(u64_to_user_ptr(s.req), region_va, s.req_len) ||
+-				     copy_to_user(u64_to_user_ptr(s.rsp), region_va + off, s.rsp_len)))
++			ret = qcom_scm_qseecom_app_send_pa(s.app_id, pa, s.req_len, pa + off, s.rsp_len);
++			if (!ret && (copy_to_user(u64_to_user_ptr(s.req), va, s.req_len) ||
++				     copy_to_user(u64_to_user_ptr(s.rsp), va + off, s.rsp_len)))
+ 				ret = -EFAULT;
+ 			return ret;
+ 		}
+-- 
+2.98.0
+

@@ -1,0 +1,26 @@
+From 8e0d738a711cb09980050141d858568a2abf895b Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:42:46 +0100
+Subject: [PATCH 09/10] fp debug: qseecom SCM error details
+
+---
+ drivers/firmware/qcom/qcom_scm.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index 800c1d914e4a..a9ebcfe6a925 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -2070,7 +2070,8 @@ static int qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
+ 		res->resp_type, res->data);
+ 
+ 	if (status) {
+-		dev_err(__scm->dev, "qseecom: scm call failed with error %d\n", status);
++		dev_err(__scm->dev, "qseecom: scm call %x/%x/%x failed with error %d (a1 %lld a2 %llx a3 %llx)\n",
++			desc->owner, desc->svc, desc->cmd, status, res->result, res->resp_type, res->data);
+ 		return status;
+ 	}
+ 
+-- 
+2.98.0
+

@@ -1,0 +1,96 @@
+From 828825c84c2fb3debd3eb2669f8d5867ed9ef263 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:12:06 +0100
+Subject: [PATCH 07/10] fp experiment: app commands with buffers in the bridged
+ region
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ drivers/firmware/qcom/qcom_scm.c       | 16 ++++++++++------
+ drivers/misc/gts7xl-qsee.c             | 16 ++++++++++++++++
+ include/linux/firmware/qcom/qcom_scm.h |  2 ++
+ 3 files changed, 28 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index 6a646744f181..800c1d914e4a 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -2193,16 +2193,20 @@ EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_get_id);
+  */
+ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
+ 			      void *rsp, size_t rsp_size)
++{
++	return qcom_scm_qseecom_app_send_pa(app_id, qcom_tzmem_to_phys(req), req_size,
++					    qcom_tzmem_to_phys(rsp), rsp_size);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send);
++
++/* The same, for buffers the caller placed and shared with TrustZone itself */
++int qcom_scm_qseecom_app_send_pa(u32 app_id, phys_addr_t req_phys, size_t req_size,
++				 phys_addr_t rsp_phys, size_t rsp_size)
+ {
+ 	struct qcom_scm_qseecom_resp res = {};
+ 	struct qcom_scm_desc desc = {};
+-	phys_addr_t req_phys;
+-	phys_addr_t rsp_phys;
+ 	int status;
+ 
+-	req_phys = qcom_tzmem_to_phys(req);
+-	rsp_phys = qcom_tzmem_to_phys(rsp);
+-
+ 	desc.owner = QSEECOM_TZ_OWNER_TZ_APPS;
+ 	desc.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER;
+ 	desc.cmd = QSEECOM_TZ_CMD_APP_SEND;
+@@ -2225,7 +2229,7 @@ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
+ 
+ 	return 0;
+ }
+-EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send);
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send_pa);
+ 
+ /**
+  * qcom_scm_qseecom_app_load() - Load a QSEECOM app (or the common library).
+diff --git a/drivers/misc/gts7xl-qsee.c b/drivers/misc/gts7xl-qsee.c
+index f550660cd007..488b8b89010f 100644
+--- a/drivers/misc/gts7xl-qsee.c
++++ b/drivers/misc/gts7xl-qsee.c
+@@ -212,6 +212,22 @@ static long gts7xl_qsee_ioctl(struct file *file, unsigned int cmd, unsigned long
+ 			return -EINVAL;
+ 
+ 		guard(mutex)(&lock);
++		if (region_va) {
++			/* Request then response in the bridged region, as stock's sb buffer */
++			size_t off = PAGE_ALIGN(s.req_len);
++
++			if (off + s.rsp_len > region_size)
++				return -E2BIG;
++			if (copy_from_user(region_va, u64_to_user_ptr(s.req), s.req_len) ||
++			    copy_from_user(region_va + off, u64_to_user_ptr(s.rsp), s.rsp_len))
++				return -EFAULT;
++			ret = qcom_scm_qseecom_app_send_pa(s.app_id, region_pa, s.req_len,
++							   region_pa + off, s.rsp_len);
++			if (!ret && (copy_to_user(u64_to_user_ptr(s.req), region_va, s.req_len) ||
++				     copy_to_user(u64_to_user_ptr(s.rsp), region_va + off, s.rsp_len)))
++				ret = -EFAULT;
++			return ret;
++		}
+ 		req = qcom_tzmem_alloc(pool, PAGE_ALIGN(s.req_len), GFP_KERNEL);
+ 		rsp = qcom_tzmem_alloc(pool, PAGE_ALIGN(s.rsp_len), GFP_KERNEL);
+ 		if (!req || !rsp) {
+diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+index 568c8f0252fb..2798825d4e3b 100644
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -145,6 +145,8 @@ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
+ 			      void *rsp, size_t rsp_size);
+ int qcom_scm_qseecom_app_load(void *image, size_t mdt_len, size_t img_len,
+ 			      bool library, u32 *app_id);
++int qcom_scm_qseecom_app_send_pa(u32 app_id, phys_addr_t req_phys, size_t req_size,
++				 phys_addr_t rsp_phys, size_t rsp_size);
+ int qcom_scm_qseecom_app_load_pa(phys_addr_t image, size_t mdt_len, size_t img_len,
+ 				 bool library, u32 *app_id);
+ int qcom_scm_qseecom_app_shutdown(u32 app_id);
+-- 
+2.98.0
+

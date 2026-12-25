@@ -179,7 +179,9 @@ int QSEECom_send_cmd(struct QSEECom_handle *handle, void *send_buf, uint32_t sbu
 	dprintf(2, "shim: send sb=%u req@%ld len %u rsp@%ld len %u\n", h->sb_size,
 		(long)((unsigned char *)send_buf - h->pub.ion_sbuffer), sbuf_len,
 		(long)((unsigned char *)rcv_buf - h->pub.ion_sbuffer), rbuf_len);
-	if (call(h->fd, 2, h->id, sbuf_len, rbuf_len, send_buf, sbuf_len, reply)) {
+	/* The response area too: the HAL can stage input there, as in stock's sb */
+	if (wr(h->fd, (uint32_t[4]){ 5, h->id, sbuf_len, rbuf_len }, 16) || wr(h->fd, send_buf, sbuf_len) ||
+	    wr(h->fd, rcv_buf, rbuf_len) || rd(h->fd, reply, 3 * sizeof(int32_t)) || reply[0]) {
 		__android_log_print(LOG_ERROR, TAG, "send_cmd failed: %d", reply[0]);
 		return -1;
 	}
