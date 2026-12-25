@@ -1,0 +1,9 @@
+[Unit]
+Description=Galaxy Tab S7+ as a USB monitor (GUD)
+ConditionPathExists=/run/gts7xl-gud/ep0
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/gts7xl-gud /run/gts7xl-gud
+Restart=on-failure
+RestartSec=2

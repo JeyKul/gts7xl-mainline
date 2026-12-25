@@ -19,14 +19,17 @@ SUBTITLES = {
     'touchpad': 'The Book Cover touchpad moves the computer\'s pointer',
     'audio': 'The tablet\'s speakers and microphones as a USB sound card',
     'midi': 'A MIDI port for music software',
+    'display': 'A monitor for a Linux computer (GUD); the pen can draw on it',
 }
 ICONS = {
     'serial': 'utilities-terminal-symbolic', 'network': 'network-wired-symbolic',
     'storage': 'drive-removable-media-symbolic', 'pen': 'input-tablet-symbolic',
     'keyboard': 'input-keyboard-symbolic', 'touchpad': 'input-touchpad-symbolic',
     'audio': 'audio-speakers-symbolic', 'midi': 'audio-x-generic-symbolic',
+    'display': 'video-display-symbolic',
 }
 PROFILES = [
+    ('Pen display', ['display', 'pen', 'keyboard', 'touchpad', 'network']),
     ('Drawing tablet', ['pen', 'keyboard', 'touchpad', 'network']),
     ('Keyboard and touchpad', ['keyboard', 'touchpad', 'network']),
     ('Development', ['serial', 'network']),

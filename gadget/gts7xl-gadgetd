@@ -200,7 +200,12 @@ class Forwarder(threading.Thread):
 
 
 class PenForwarder(Forwarder):
+    """Also the way out: a double click on the side button while hovering hands
+    the tablet back (display, pen, keyboard and touchpad off)."""
+    on_exit = None
+
     def setup(self):
+        self.last_barrel = 0.0
         self.rng = {}
         for a in (0, 1, 0x18):
             b = bytearray(24)
@@ -222,7 +227,16 @@ class PenForwarder(Forwarder):
             elif c == 0x1b: self.ty = max(-64, min(63, v))
         elif t == EV_KEY:
             if c == 0x14a: self.tip = bool(v)                   # BTN_TOUCH
-            elif c == 0x14b: self.barrel = bool(v)              # BTN_STYLUS
+            elif c == 0x14b:                                    # BTN_STYLUS
+                self.barrel = bool(v)
+                if v and not self.tip:
+                    now = time.monotonic()
+                    if now - self.last_barrel < 0.45 and PenForwarder.on_exit:
+                        self.last_barrel = 0.0
+                        log('pen gesture: giving the tablet back')
+                        threading.Thread(target=PenForwarder.on_exit, daemon=True).start()
+                    else:
+                        self.last_barrel = now
             elif c == 0x140: self.inrange = bool(v)             # BTN_TOOL_PEN
             elif c == 0x141: self.eraser = self.inrange = bool(v)  # BTN_TOOL_RUBBER
         elif t == EV_SYN and c == 0:
@@ -304,7 +318,10 @@ FUNCS = {
     'touchpad': ('hid.mouse', 'Touchpad as mouse'),
     'audio': ('uac2.audio', 'Sound card'),
     'midi': ('midi.midi', 'MIDI'),
+    'display': ('ffs.gud', 'Second display (Linux PC)'),
 }
+FFS_DIR = '/run/gts7xl-gud'
+VIDPID = {False: ('0x1d6b', '0x0104'), True: ('0x1d50', '0x614d')}   # GUD's ID for the host driver
 HID = {
     'hid.pen': (0, 0, 9, pen_desc(), 'Wacom W90xx Pen', PenForwarder),
     'hid.kbd': (1, 1, 8, KBD_DESC, ('Samsung Book Cover Keyboard', 'Galaxy Companion virtual keyboard'),
@@ -320,6 +337,7 @@ class Gadget:
         self.enabled = ['serial', 'network']
         self.storage = None         # (fd, name, cdrom)
         self.fwd = {}
+        self.uid = None             # desktop user that owns the GUD FunctionFS
         self.load()
 
     def load(self):
@@ -394,11 +412,23 @@ class Gadget:
                     wr(lun + '/inquiry_string', ('GTS7XL  CD-ROM          ' if cdrom else 'GTS7XL  Disk            ')[:28])
                     wr(lun + '/file', f'/proc/{os.getpid()}/fd/{fd}')
                 os.symlink(f'{G}/functions/{func}', f'{CFG}/{func}')
+            if 'display' not in self.enabled:
+                self.user_service(False)
+            self.ffs('display' in self.enabled)
+            if 'display' in self.enabled:
+                self.user_service(True)
+            vid, pid = VIDPID['display' in self.enabled]
+            wr(G + '/idVendor', vid)
+            wr(G + '/idProduct', pid)
             wr(CFG + '/strings/0x409/configuration', '+'.join(self.enabled) or 'none')
             wr(G + '/strings/0x409/manufacturer', 'Samsung')
             wr(G + '/strings/0x409/product', 'Galaxy Tab S7+ (Linux)')
             if self.enabled and udc:
-                wr(G + '/UDC', udc)
+                try:
+                    wr(G + '/UDC', udc)
+                except OSError:
+                    # FunctionFS: not bindable until its program wrote descriptors
+                    threading.Thread(target=self.bind_later, args=(udc,), daemon=True).start()
             for name in self.enabled:
                 func = FUNCS[name][0]
                 if func in HID:
@@ -407,6 +437,61 @@ class Gadget:
                     self.fwd[func] = fw
             self.save()
             log('functions:', ', '.join(self.enabled) or 'none', 'udc', udc or '-')
+
+    def ffs(self, on):
+        mounted = os.path.ismount(FFS_DIR)
+        if on and not mounted:
+            uid = self.uid if self.uid is not None else self.desktop_uid()
+            gid = os.stat(f'/run/user/{uid}').st_gid if os.path.isdir(f'/run/user/{uid}') else uid
+            os.makedirs(FFS_DIR, exist_ok=True)
+            os.system(f'mount -t functionfs gud {FFS_DIR} -o uid={uid},gid={gid}')
+        elif not on and mounted:
+            os.system(f'umount -l {FFS_DIR}')
+
+    @staticmethod
+    def desktop_uid():
+        users = sorted(int(u) for u in os.listdir('/run/user') if u.isdigit() and int(u) >= 1000)
+        return users[0] if users else 1000
+
+    def user_service(self, start):
+        import pwd
+        uid = self.uid if self.uid is not None else self.desktop_uid()
+        try:
+            user = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            return
+        os.system(f'systemctl --user -M {user}@ {"start" if start else "stop"} --no-block gts7xl-gud.service')
+
+    def keep_bound(self):
+        # The display program restarted (its FunctionFS closed): bind again
+        if 'display' not in self.enabled or rd(G + '/UDC') or not self.lock.acquire(blocking=False):
+            return
+        try:
+            udc = self.udc()
+            if udc:
+                wr(G + '/UDC', udc)
+                log('rebound after the display program came back')
+        except OSError:
+            pass
+        finally:
+            self.lock.release()
+
+    def give_back(self):
+        self.apply([f for f in self.enabled if f not in ('display', 'pen', 'keyboard', 'touchpad')])
+
+    def bind_later(self, udc):
+        for _ in range(60):
+            time.sleep(0.5)
+            with self.lock:
+                if rd(G + '/UDC') or not self.enabled:
+                    return
+                try:
+                    wr(G + '/UDC', udc)
+                    log('bound after the display program started')
+                    return
+                except OSError:
+                    pass
+        log('display program never came up; gadget left unbound')
 
     def state(self):
         port = '/sys/class/typec/port0'
@@ -465,6 +550,10 @@ class Service:
             if not self.authorized(sender):
                 return inv.return_dbus_error('org.gts7xl.Gadget.NotAuthorized', 'not authorized')
             if method == 'SetFunctions':
+                self.g.uid = self.conn.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
+                                                 'org.freedesktop.DBus', 'GetConnectionUnixUser',
+                                                 GLib.Variant('(s)', (sender,)), GLib.VariantType('(u)'),
+                                                 Gio.DBusCallFlags.NONE, 5000, None).unpack()[0] or None
                 self.g.apply(list(params.unpack()[0]))
             elif method == 'SetStorage':
                 idx, name, cdrom = params.unpack()
@@ -492,6 +581,7 @@ class Service:
             inv.return_dbus_error('org.gts7xl.Gadget.Failed', str(e))
 
     def poll(self):
+        self.g.keep_bound()
         s = json.dumps(self.g.state())
         if s != self.last:
             self.last = s
@@ -504,6 +594,7 @@ def main():
         log('no gadget', G)
         sys.exit(1)
     gadget = Gadget()
+    PenForwarder.on_exit = gadget.give_back
     gadget.apply(gadget.enabled)
     loop = GLib.MainLoop()
 
