@@ -1,0 +1,211 @@
+From 6b1883189ac38aecdc6980b037d37fc4dfdd22f7 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:58:42 +0100
+Subject: [PATCH] soc: qcom: tell the SLPI whether the AP sleeps (SMP2P
+ sleepstate)
+
+Downstream sets bit 12 of the "sleepstate" SMP2P entry towards the
+sensor DSP while the application processor is awake and clears it for
+system suspend; the DSP's "sleepstate_see" interrupt holds a short
+wakeup. Port the small driver and describe the entries on the Galaxy
+Tab S7+, as its stock device tree does.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    |  23 ++++
+ drivers/soc/qcom/Kconfig                      |   8 ++
+ drivers/soc/qcom/Makefile                     |   1 +
+ drivers/soc/qcom/smp2p_sleepstate.c           | 115 ++++++++++++++++++
+ 4 files changed, 147 insertions(+)
+ create mode 100644 drivers/soc/qcom/smp2p_sleepstate.c
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index a75cf1a86b8b..0e425b95fd93 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -164,6 +164,29 @@ &pon {
+ 	mode-bootloader = <0x02>;
+ };
+ 
++/* As stock: the SLPI learns whether the AP sleeps (bit 12 of "sleepstate") */
++&{/smp2p-slpi} {
++	sleepstate_smp2p_out: sleepstate-out {
++		qcom,entry-name = "sleepstate";
++		#qcom,smem-state-cells = <1>;
++	};
++
++	sleepstate_smp2p_in: sleepstate-in {
++		qcom,entry-name = "sleepstate_see";
++		interrupt-controller;
++		#interrupt-cells = <2>;
++	};
++};
++
++/ {
++	smp2p-sleepstate {
++		compatible = "qcom,smp2p-sleepstate";
++		qcom,smem-states = <&sleepstate_smp2p_out 0>;
++		interrupts-extended = <&sleepstate_smp2p_in 0 IRQ_TYPE_EDGE_RISING>;
++		interrupt-names = "smp2p-sleepstate-in";
++	};
++};
++
+ &soc {
+ 	imem@146bf000 {
+ 		compatible = "syscon", "simple-mfd";
+diff --git a/drivers/soc/qcom/Kconfig b/drivers/soc/qcom/Kconfig
+index 535c8619197b..7f3a30e5a799 100644
+--- a/drivers/soc/qcom/Kconfig
++++ b/drivers/soc/qcom/Kconfig
+@@ -201,6 +201,14 @@ config QCOM_SMP2P
+ 	  Say yes here to support the Qualcomm Shared Memory Point to Point
+ 	  protocol.
+ 
++config QCOM_SMP2P_SLEEPSTATE
++	tristate "Qualcomm SMP2P sleep state"
++	depends on QCOM_SMP2P
++	help
++	  Tells the sensor DSP over SMP2P whether the application processor
++	  is awake, as downstream kernels do, so it can stop serving the AP
++	  while the system sleeps.
++
+ config QCOM_SMSM
+ 	tristate "Qualcomm Shared Memory State Machine"
+ 	depends on MAILBOX
+diff --git a/drivers/soc/qcom/Makefile b/drivers/soc/qcom/Makefile
+index bddd6f0a5836..f10887fabb05 100644
+--- a/drivers/soc/qcom/Makefile
++++ b/drivers/soc/qcom/Makefile
+@@ -29,6 +29,7 @@ obj-$(CONFIG_QCOM_SMEM) +=	qcom_smem.o
+ obj-$(CONFIG_QCOM_SMEM_STATE) += smem_state.o
+ CFLAGS_smp2p.o := -I$(src)
+ obj-$(CONFIG_QCOM_SMP2P)	+= smp2p.o
++obj-$(CONFIG_QCOM_SMP2P_SLEEPSTATE)	+= smp2p_sleepstate.o
+ obj-$(CONFIG_QCOM_SMSM)	+= smsm.o
+ obj-$(CONFIG_QCOM_SOCINFO)	+= socinfo.o
+ obj-$(CONFIG_QCOM_SPM)		+= spm.o
+diff --git a/drivers/soc/qcom/smp2p_sleepstate.c b/drivers/soc/qcom/smp2p_sleepstate.c
+new file mode 100644
+index 000000000000..c9250b63ebe2
+--- /dev/null
++++ b/drivers/soc/qcom/smp2p_sleepstate.c
+@@ -0,0 +1,115 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Tell the sensor DSP (SLPI) whether the application processor is awake,
++ * through bit 12 of the "sleepstate" SMP2P entry, as downstream does. While
++ * the bit says awake, the DSP treats the AP as reachable and keeps serving
++ * it. The DSP's "sleepstate_see" interrupt holds a short wakeup.
++ *
++ * Based on drivers/soc/qcom/smp2p_sleepstate.c from Qualcomm's msm-4.19,
++ * Copyright (c) 2014-2019, The Linux Foundation. All rights reserved.
++ */
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm_wakeup.h>
++#include <linux/soc/qcom/smem_state.h>
++#include <linux/suspend.h>
++
++#define AWAKE_BIT	BIT(12)
++
++struct sleepstate {
++	struct qcom_smem_state *state;
++	struct wakeup_source *ws;
++	struct notifier_block nb;
++};
++
++static int sleepstate_pm_notifier(struct notifier_block *nb, unsigned long event, void *unused)
++{
++	struct sleepstate *s = container_of(nb, struct sleepstate, nb);
++
++	switch (event) {
++	case PM_SUSPEND_PREPARE:
++		qcom_smem_state_update_bits(s->state, AWAKE_BIT, 0);
++		break;
++	case PM_POST_SUSPEND:
++		qcom_smem_state_update_bits(s->state, AWAKE_BIT, AWAKE_BIT);
++		break;
++	}
++	return NOTIFY_DONE;
++}
++
++static irqreturn_t sleepstate_irq(int irq, void *data)
++{
++	struct sleepstate *s = data;
++
++	pm_wakeup_ws_event(s->ws, 200, false);
++	return IRQ_HANDLED;
++}
++
++static int sleepstate_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct sleepstate *s;
++	unsigned int bit;
++	int irq, ret;
++
++	s = devm_kzalloc(dev, sizeof(*s), GFP_KERNEL);
++	if (!s)
++		return -ENOMEM;
++	s->state = devm_qcom_smem_state_get(dev, NULL, &bit);
++	if (IS_ERR(s->state))
++		return dev_err_probe(dev, PTR_ERR(s->state), "no sleepstate entry\n");
++	s->ws = wakeup_source_register(dev, "smp2p-sleepstate");
++	if (!s->ws)
++		return -ENOMEM;
++
++	irq = platform_get_irq_byname_optional(pdev, "smp2p-sleepstate-in");
++	if (irq > 0) {
++		ret = devm_request_threaded_irq(dev, irq, NULL, sleepstate_irq,
++						IRQF_ONESHOT, "smp2p_sleepstate", s);
++		if (ret)
++			goto err_ws;
++	}
++
++	qcom_smem_state_update_bits(s->state, AWAKE_BIT, AWAKE_BIT);
++	s->nb.notifier_call = sleepstate_pm_notifier;
++	s->nb.priority = INT_MAX;
++	ret = register_pm_notifier(&s->nb);
++	if (ret)
++		goto err_ws;
++	platform_set_drvdata(pdev, s);
++	dev_info(dev, "SLPI sleep state: awake (irq %d)\n", irq);
++	return 0;
++
++err_ws:
++	wakeup_source_unregister(s->ws);
++	return ret;
++}
++
++static void sleepstate_remove(struct platform_device *pdev)
++{
++	struct sleepstate *s = platform_get_drvdata(pdev);
++
++	unregister_pm_notifier(&s->nb);
++	wakeup_source_unregister(s->ws);
++}
++
++static const struct of_device_id sleepstate_match[] = {
++	{ .compatible = "qcom,smp2p-sleepstate" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, sleepstate_match);
++
++static struct platform_driver sleepstate_driver = {
++	.probe = sleepstate_probe,
++	.remove = sleepstate_remove,
++	.driver = {
++		.name = "smp2p-sleepstate",
++		.of_match_table = sleepstate_match,
++	},
++};
++module_platform_driver(sleepstate_driver);
++
++MODULE_DESCRIPTION("Qualcomm SMP2P sleep state of the application processor");
++MODULE_LICENSE("GPL");
+-- 
+2.98.0
+
