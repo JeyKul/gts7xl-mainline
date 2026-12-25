@@ -1,0 +1,45 @@
+From 2521a0cdf5d10c0856a75cb37e2a1a98b8a40c1c Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:28:56 +0100
+Subject: [PATCH] Bluetooth: hci_qca: do not block system suspend on a closed
+ controller
+
+When the power off command times out (seen after rfkill block on the
+QCA6390 of the Galaxy Tab S7+: tx timeout, hardware error 0x8e),
+QCA_BT_OFF stays clear. qca_suspend then waits for the controller's
+in-band sleep indication, which never comes, and returns -ETIMEDOUT:
+every system suspend fails while Bluetooth is wedged. A closed
+controller is not in use, so skip the in-band sleep handshake for it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ drivers/bluetooth/hci_qca.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+index 158f294c1890..1b56d51f074f 100644
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -2716,6 +2716,18 @@ static int __maybe_unused qca_suspend(struct device *dev)
+ 	    !test_bit(QCA_SSR_TRIGGERED, &qca->flags))
+ 		return 0;
+ 
++	/*
++	 * A controller that is closed is not in use, even when closing it
++	 * failed half way (a power off command that timed out leaves
++	 * QCA_BT_OFF clear). Waiting for its sleep indication would only
++	 * time out and abort system suspend.
++	 */
++	if (hu->hdev && !test_bit(HCI_UP, &hu->hdev->flags) &&
++	    !test_bit(QCA_SSR_TRIGGERED, &qca->flags)) {
++		bt_dev_warn(hu->hdev, "suspending while closed, skipping in-band sleep");
++		return 0;
++	}
++
+ 	if (test_bit(QCA_IBS_DISABLED, &qca->flags) ||
+ 	    test_bit(QCA_SSR_TRIGGERED, &qca->flags)) {
+ 		wait_timeout = test_bit(QCA_SSR_TRIGGERED, &qca->flags) ?
+-- 
+2.98.0
+

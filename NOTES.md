@@ -2,6 +2,13 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25 later: SPSS ruled out for sleep, Bluetooth blocked suspend
+
+- SPSS on kona is started by UEFI (stock spss_utils: "SPSS is loaded now by UEFI"), so PAS 14 load from Linux is refused (supported 0, init_image -22, also with CX/MX TURBO votes). TZ accepts `qcom_pas_shutdown(14)` (tools/spss-boot, `shutdown=1`). 300 s suspend with SPSS shut down: ~210 mA, aosd/cxsd/ddr 0. Not the blocker. (Stock talks to it over a glink "spss" transport, sp_scsr mailbox; mainline has none.)
+- Already ruled out by earlier sessions, for the record: GPU (gpu+gmu disabled DTB), DSPs, PCIe, LPASS, display RSC (mode 2 works), IPA/CVP/Venus running, SPSS load_state off. Left: NPU booted, TZ/hyp-side votes; DDR stays at 300 MHz in sleep = some non-APSS DRV votes DDR bandwidth.
+- Bluetooth: gts7xl-bluetooth hook's `rfkill block` sometimes hits a wedged QCA6390 (Frame reassembly failed, 0x2039 tx timeout, hardware error 0x8e); QCA_BT_OFF stays clear and qca_suspend returns -110: every suspend aborts. 0108 skips in-band sleep for a closed controller; suspend then goes through. Root cause of the wedge open.
+- sleeptest.sh (scratch): `setsid sh /tmp/sleeptest.sh <s>` logs counters + charge_now to /var/tmp/sleeptest.log (its mA line is wrong: use mAh*3600/s).
+
 ## 2026-12-25: charger mode (LPM), shutdown panic, charging status
 
 - Charger mode works (photo: 9 %, 2.50 A, 3.90 V, 24 C). ABL's LPMModeChecker (abl.img, LZMA at 0x3078, LinuxLoader) enters it only when the cable is present AND the PMIC PON reason has no HARD_RESET bit; then bootargs get `androidboot.mode=charger androidboot.baseband=lpm`. init runs `/s1/s1ui --charger` and loads qcom-vadc-common, qcom-spmi-adc5, thermal-generic-adc (the fuel gauge MFD waits on the PMIC ADC: without them -1 %, 0 V, -100 C) and pca9468.
