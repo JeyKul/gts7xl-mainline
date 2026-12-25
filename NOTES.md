@@ -2,6 +2,13 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25 evening: fingerprint, securefp DOES load on this TZ
+
+- Recovery is now the Samsung 4.19 TWRP (out/twrp-btrfs2.img; mainline TWRP saved as backup/recovery-mainline-20261225.img). From Linux: static repo/tools/rr.c (reboot("recovery")) gets there; `systemctl reboot recovery` over ssh did nothing.
+- In it, Qualcomm's own qseecom + fingerprint/tools/qsee-probe (signed with src/twrp-kernel/out/certs): `securefp` start 0, `authhat` 0. After securefp: `fingerpr` and `esecomm` fail (scm -22). So TZ accepts securefp; on mainline it was the reverse (fingerpr loaded, securefp -47): fingerpr and securefp look mutually exclusive, and our test loaded cmnlib + cmnlib64 by hand first.
+- Stock qseecom DT: qcom,no-clock-support (no CE clock votes), qcom,commonlib64-loaded-by-uefi (cmnlib64 never loaded by HLOS for 64-bit apps; securefp and fingerpr are ELF64), qcom,appsbl-qseecom-support (region already notified), image via dma_alloc_coherent from qseecom_region (CMA 28 MB, shared-dma-pool), SHM bridges registered over the TA and qseecom heaps at init. SCM app start = TZ_OS_APP_START_ID with (mdt_len, img_len, phys), same as ours.
+- Next: mainline with the wip loader, in stock's order: no cmnlib/cmnlib64, securefp first, never fingerpr; image in a bridged buffer.
+
 ## 2026-12-25 later: SPSS ruled out for sleep, Bluetooth blocked suspend
 
 - SPSS on kona is started by UEFI (stock spss_utils: "SPSS is loaded now by UEFI"), so PAS 14 load from Linux is refused (supported 0, init_image -22, also with CX/MX TURBO votes). TZ accepts `qcom_pas_shutdown(14)` (tools/spss-boot, `shutdown=1`). 300 s suspend with SPSS shut down: ~210 mA, aosd/cxsd/ddr 0. Not the blocker. (Stock talks to it over a glink "spss" transport, sp_scsr mailbox; mainline has none.)
