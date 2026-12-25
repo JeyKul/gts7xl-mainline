@@ -78,6 +78,7 @@ Key: ✅ working, 🟡 partial, ❌ not working, ⬜ not started or not tested.
 | Battery, fuel gauge: MAX77705 | ✅ | |
 | Charging: MAX77705 | ✅ | 900mA without USB-PD |
 | Fast charging | ✅ | Direct charging (PCA9468 2:1 fed by USB PD PPS), kernel driver `pca9468_charger` (0096, 0097, 0101): starts by itself on a PPS charger below 4.20 V, ~4 A / ~17 W into the battery (UGREEN 100 W, 66 → 74 % in 10 min), holds 4.30 V by lowering the PPS voltage, then hands over to the MAX77705 at the top-off current. Without PPS: 9 V USB-PD; `gts7xl-charge-control` keeps the thermal limits |
+| Charging while off | ✅ | A cable on the powered-off tablet starts charger mode (`androidboot.mode=charger`): stage 1 shows charge, current and temperature, keeps the thermal limits, screen off after 15 s; hold power 1.5 s to start the system, unplugging powers off |
 
 ### Sensors
 

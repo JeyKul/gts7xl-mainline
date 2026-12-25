@@ -83,7 +83,7 @@ def add(n):
     for d in filter(None,o.split(',')): add(d)
     seen.append(n)
 # msm binds only once its DP output chain is up: PHY, redriver, AUX switch, Type-C port
-for n in ('phy_qcom_qmp_combo','ps5169','gpio_sbu_mux','max77705_usbc','msm','panel_samsung_s6tuum3','pwrseq_qcom_wcn','pci_pwrctrl_pwrseq','qrtr_mhi','ath11k_pci'): add(n)
+for n in ('phy_qcom_qmp_combo','ps5169','gpio_sbu_mux','max77705_usbc','msm','panel_samsung_s6tuum3','pwrseq_qcom_wcn','pci_pwrctrl_pwrseq','qrtr_mhi','ath11k_pci','pca9468_charger','qcom_spmi_adc5','thermal_generic_adc'): add(n)
 for n in seen: print(idx[n])
 P
 : > "$ROOT/mods/load.sh"

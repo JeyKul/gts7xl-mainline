@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /*
  * Stage 1 of the Tab S7+ installer: choose a Wi-Fi network by touch. Also the
- * power-on password screen for encrypted data and the rescue menu.
+ * power-on password screen for encrypted data, the rescue menu and the
+ * charging screen of a powered-off tablet.
  * Draws on the firmware framebuffer, reads the touchscreen, drives wpa_supplicant.
  */
 #include <dirent.h>
@@ -13,7 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <poll.h>
 #include <sys/mman.h>
+#include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -48,6 +51,9 @@ static int fb_size;
 static int drm_fd = -1;
 static unsigned char *scanout;
 static unsigned int fb_id;
+/* Kept to switch the panel off and back on in charger mode */
+static struct drm_mode_crtc crtc_on;
+static unsigned int crtc_conn;
 
 /* Drawing happens in private memory; only finished pictures reach the screen */
 static void flush_frame(void)
@@ -194,6 +200,7 @@ static int setup_card(const char *path)
 					    .crtc_id = crtcs[0], .fb_id = fc.fb_id, .mode_valid = 1, .mode = *m };
 		if (ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &sc))
 			goto fail;
+		crtc_conn = conns[i]; crtc_on = sc;
 		drm_fd = fd; fb_id = fc.fb_id;
 		fbw = cr.width; fbh = cr.height; stride = cr.pitch;
 		return 1;
@@ -1208,6 +1215,305 @@ static void join(int i, const char *pw)
 	}
 }
 
+/*
+ * Charger mode: the bootloader started us because a charger was plugged into the
+ * powered-off tablet (androidboot.mode=charger). Show the charge, keep the
+ * thermal limits of gts7xl-charge-control, power off when the charger goes away,
+ * start the system when power is held.
+ */
+#define PS "/sys/class/power_supply/"
+#define BAT PS "max170xx_battery/"
+#define CHG PS "max77705-charger/"
+#define USBC PS "max77705-usbc/"
+#define DCHG PS "pca9468-charger/"
+
+static long read_long(const char *path, long def)
+{
+	char b[32];
+	FILE *f = fopen(path, "r");
+	long v = def;
+
+	if (f) {
+		if (fgets(b, sizeof(b), f))
+			v = strtol(b, NULL, 10);
+		fclose(f);
+	}
+	return v;
+}
+
+static void read_str(const char *path, char *out, int max)
+{
+	FILE *f = fopen(path, "r");
+
+	out[0] = 0;
+	if (f) {
+		if (fgets(out, max, f))
+			out[strcspn(out, "\n")] = 0;
+		fclose(f);
+	}
+}
+
+static void write_long(const char *path, long v)
+{
+	FILE *f = fopen(path, "w");
+
+	if (f) {
+		fprintf(f, "%ld", v);
+		fclose(f);
+	}
+}
+
+/* Temperature of a thermal zone by type, in C; -100 when it is missing */
+static double zone_temp(const char *type)
+{
+	for (int i = 0; i < 64; i++) {
+		char p[64], t[32];
+		snprintf(p, sizeof(p), "/sys/class/thermal/thermal_zone%d/type", i);
+		read_str(p, t, sizeof(t));
+		if (!t[0])
+			continue;
+		if (!strcmp(t, type)) {
+			snprintf(p, sizeof(p), "/sys/class/thermal/thermal_zone%d/temp", i);
+			long v = read_long(p, -100000);
+			return v / 1000.0;
+		}
+	}
+	return -100;
+}
+
+static void text_big(int x, int y, const char *s, unsigned c, int sc)
+{
+	for (; *s; s++, x += 8 * sc) {
+		const unsigned char *g = font_8x16 + (unsigned char)*s * 16;
+		for (int r = 0; r < 16; r++)
+			for (int b = 0; b < 8; b++)
+				if (g[r] & (0x80 >> b))
+					rect(x + b * sc, y + r * sc, sc, sc, c);
+	}
+}
+
+static void text_center(int y, const char *s, unsigned c, int sc)
+{
+	text_big((fbw - (int)strlen(s) * 8 * sc) / 2, y, s, c, sc);
+}
+
+static int screen_lit = 1;
+
+static void screen(int on)
+{
+	struct drm_mode_crtc c = { .crtc_id = crtc_on.crtc_id };
+
+	if (on == screen_lit)
+		return;
+	if (on) {
+		c = crtc_on;
+		c.set_connectors_ptr = (unsigned long)&crtc_conn;
+	}
+	if (!ioctl(drm_fd, DRM_IOCTL_MODE_SETCRTC, &c))
+		screen_lit = on;
+}
+
+static int pwr_fd[4], npwr;
+
+static void open_power_keys(void)
+{
+	for (int i = 0; i < 32 && npwr < 4; i++) {
+		char p[40];
+		unsigned char bits[KEY_MAX / 8 + 1] = { 0 };
+		snprintf(p, sizeof(p), "/dev/input/event%d", i);
+		int fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+		if (fd < 0)
+			continue;
+		if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits) >= 0 &&
+		    (bits[KEY_POWER / 8] & (1 << (KEY_POWER % 8))))
+			pwr_fd[npwr++] = fd;
+		else
+			close(fd);
+	}
+}
+
+static double now_s(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+/* Thermal limits as in gts7xl-charge-control (Samsung's sec-battery values) */
+static int thermal_stopped;
+
+static int ramp(double t, double full_at, double floor_at, int full)
+{
+	if (t <= full_at)
+		return full;
+	if (t >= floor_at)
+		return 500;
+	return full - (int)((full - 500) * (t - full_at) / (floor_at - full_at));
+}
+
+static int charge_limit(double b, double c, int full)
+{
+	if (b < -50 || c < -50)
+		return 500;
+	if (thermal_stopped) {
+		if (b <= 48 && c <= 77 && b >= 2)
+			thermal_stopped = 0;
+	} else if (b >= 50 || c >= 80 || b < 0) {
+		thermal_stopped = 1;
+	}
+	if (thermal_stopped)
+		return 0;
+	int lim = ramp(b, 38, 45, full), l2 = ramp(c, 60, 75, full);
+	if (l2 < lim)
+		lim = l2;
+	if (b < 15 && lim > 1000)
+		lim = 1000;
+	return lim;
+}
+
+static void kmsg(const char *m)
+{
+	FILE *f = fopen("/dev/kmsg", "w");
+
+	if (f) {
+		fprintf(f, "gts7xl-charger: %s\n", m);
+		fclose(f);
+	}
+}
+
+static void draw_charger(int pct, const char *status, long ma, long mv, double bt, int dc, const char *note)
+{
+	char l[96];
+	int full = !strcmp(status, "Full") || pct >= 100;
+	unsigned fill = pct < 15 ? WARN : full ? ACC : 0x3fbf6f;
+	int bw = 360, bh = 640, bx = (fbw - bw) / 2, by = fbh / 2 - bh / 2 - 220;
+
+	rect(0, 0, fbw, fbh, 0);
+	/* Battery: cap, outline, then the level */
+	rrect(bx + bw / 2 - 70, by - 46, 140, 60, 14, 0x707070);
+	rrect(bx, by, bw, bh, 40, 0x707070);
+	rrect(bx + 16, by + 16, bw - 32, bh - 32, 28, 0);
+	int lh = (bh - 48) * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100;
+	if (lh > 0)
+		rrect(bx + 24, by + bh - 24 - lh, bw - 48, lh, lh < 40 ? lh / 2 : 20, fill);
+
+	if (pct < 0)
+		snprintf(l, sizeof(l), "--%%");
+	else
+		snprintf(l, sizeof(l), "%d%%", pct);
+	text_center(by + bh + 70, l, FG, 14);
+	if (mv <= 0)
+		snprintf(l, sizeof(l), "Charging, reading the battery...");
+	else if (full)
+		snprintf(l, sizeof(l), "Charged");
+	else if (ma > 0)
+		snprintf(l, sizeof(l), "%s %.2f A  %.2f V  %.0f C", dc ? "Fast charging" : "Charging",
+			 ma / 1000.0, mv / 1000.0, bt);
+	else
+		snprintf(l, sizeof(l), "%s  %.2f V  %.0f C", status[0] ? status : "Not charging", mv / 1000.0, bt);
+	text_center(by + bh + 340, l, 0xc0c0c0, 4);
+	text_center(fbh - 200, note ? note : "Hold the power key to start", 0x808080, 3);
+	present();
+	/* Test aid: S1UI_DUMP=<file> saves each frame as raw XRGB */
+	const char *dump = getenv("S1UI_DUMP");
+	FILE *f = dump ? fopen(dump, "w") : NULL;
+	if (f) {
+		fprintf(f, "%d %d %d\n", fbw, fbh, stride);
+		fwrite(fb, 1, fb_size, f);
+		fclose(f);
+	}
+}
+
+static int charger(void)
+{
+	char status[32];
+	int offline = 0, cur = -1, pressed = 0;
+	double lit_until, press_at = 0, last_log = 0;
+
+	open_fb();
+	open_power_keys();
+	kmsg("started");
+	lit_until = now_s() + 15;
+	for (;;) {
+		int pct = read_long(BAT "capacity", -1);
+		long ma = read_long(BAT "current_now", 0) / 1000, mv = read_long(BAT "voltage_now", 0) / 1000;
+		int online = read_long(USBC "online", 0) == 1 || read_long(CHG "online", 0) == 1;
+		int dc = read_long(DCHG "online", 0) == 1;
+		long vin = read_long(USBC "voltage_now", 5000000) / 1000;
+		double bt = zone_temp("batt-thermal"), ct = zone_temp("chg-thermal");
+		read_str(CHG "status", status, sizeof(status));
+
+		/* Charge current: down at once, up in steps (the charger has no off switch) */
+		int want = charge_limit(bt, ct, vin >= 9000 ? 2650 : 900);
+		int next = cur < 0 || want < cur ? want : (want < cur + 100 ? want : cur + 100);
+		if (online && next != cur) {
+			write_long(CHG "constant_charge_current", (next < 100 ? 100 : next) * 1000L);
+			cur = next;
+		}
+		if (now_s() - last_log > 60) {
+			char m[160];
+			snprintf(m, sizeof(m), "%d%% %s %ld mA %ld mV batt %.1f C chg %.1f C in %ld mV cc %d dc %d",
+				 pct, status, ma, mv, bt, ct, vin, cur, dc);
+			kmsg(m);
+			last_log = now_s();
+		}
+
+		/* Charger gone for 3 s: nothing left to do here */
+		offline = online ? 0 : offline + 1;
+		if (offline >= 3) {
+			kmsg("charger removed, powering off");
+			screen(1);
+			draw_charger(pct, status, ma, mv, bt, dc, "Charger removed, powering off");
+			sleep(2);
+			sync();
+			reboot(RB_POWER_OFF);
+		}
+
+		if (now_s() < lit_until) {
+			screen(1);
+			draw_charger(pct, status, ma, mv, bt, dc, thermal_stopped ? "Too hot, charging paused" : NULL);
+		} else {
+			screen(0);
+		}
+
+		/* Power key: a press lights the screen, holding it 1.5 s starts the system */
+		struct pollfd pf[4];
+		for (int i = 0; i < npwr; i++)
+			pf[i] = (struct pollfd){ .fd = pwr_fd[i], .events = POLLIN };
+		double until = now_s() + 1;
+		while (now_s() < until) {
+			int left = (int)((until - now_s()) * 1000) + 1;
+			if (pressed)
+				left = left > 100 ? 100 : left;
+			poll(pf, npwr, left);
+			for (int i = 0; i < npwr; i++) {
+				struct input_event ev;
+				while (read(pwr_fd[i], &ev, sizeof(ev)) == sizeof(ev)) {
+					if (ev.type != EV_KEY || ev.code != KEY_POWER)
+						continue;
+					if (ev.value == 1) {
+						pressed = 1;
+						press_at = now_s();
+						lit_until = now_s() + 15;
+					} else if (ev.value == 0) {
+						pressed = 0;
+					}
+				}
+			}
+			if (pressed && now_s() - press_at >= 1.5) {
+				kmsg("power held, starting the system");
+				screen(1);
+				draw_charger(pct, status, ma, mv, bt, dc, "Starting...");
+				sync();
+				reboot(RB_AUTOBOOT);
+			}
+			if (pressed && !screen_lit)
+				break;
+		}
+	}
+}
+
 int main(int argc, char **argv)
 {
 	/*
@@ -1224,6 +1530,8 @@ int main(int argc, char **argv)
 	setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
 	if (argc > 1 && !strcmp(argv[1], "--stage2"))
 		return stage2();
+	if (argc > 1 && !strcmp(argv[1], "--charger"))
+		return charger();
 	if (argc > 1 && !strcmp(argv[1], "--volup"))
 		return volup_held() ? 0 : 1;
 	if (argc > 2 && !strcmp(argv[1], "--unlock"))

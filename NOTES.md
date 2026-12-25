@@ -2,6 +2,15 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25: charger mode (LPM), shutdown panic, charging status
+
+- Charger mode works (photo: 9 %, 2.50 A, 3.90 V, 24 C). ABL's LPMModeChecker (abl.img, LZMA at 0x3078, LinuxLoader) enters it only when the cable is present AND the PMIC PON reason has no HARD_RESET bit; then bootargs get `androidboot.mode=charger androidboot.baseband=lpm`. init runs `/s1/s1ui --charger` and loads qcom-vadc-common, qcom-spmi-adc5, thermal-generic-adc (the fuel gauge MFD waits on the PMIC ADC: without them -1 %, 0 V, -100 C) and pca9468.
+- Every power off and reboot oopsed in PID 1 (pca9468_i2c_shutdown read a psy from i2c clientdata that probe never set) -> panic -> panic=30 restart. That was "power off reboots" (PON HARD_RESET, so no charger mode), the 30 s slow reboot/shutdown, and the old "poweroff on charger boots Linux in 40 s". Fix 0107. The module lives on the rootfs too: the oops stays until the new .ko is installed there.
+- Ruled out on the way: PS_HOLD reset type / PSCI SYSTEM_OFF. qcom-pon shutdown type + msm-poweroff ahead of PSCI kept on src/linux-74 branch `pon-pshold-attempt`, not needed.
+- GNOME "not charging": max17042 status from the instantaneous current; a PC port gives ~1.05 A (AICL walks 2 A down), load peaks go above it. 0106: status from AvgCurrent.
+- PPS direct charging did not start at 1 % (vbat 3.57 V, "charge pump not active"), 9 V PD instead. Retest higher.
+- Local build like CI: scratch build-local.sh (src/linux-74 detached at 0105 + 0106/0107, LOCALVERSION -18 so the CI modules still load). WIP from 2026-12-06 (IPA, rpmh debug) saved on branch `wip-ipa-rpmh-dec06`.
+
 ## 2026-12-05 night: Linux 7.4-rc5 through `pacman -Syu`
 
 - Kernel branch `gts7xl-7.4` (src/linux, worktree src/linux-74): v7.4-rc5 + our series, 99 of 101 applied (0075 UFS lane clocks and 0083 drm fence BUG dropped: upstream fixed both), max77705 PASS2 conflict resolved to upstream, misc/Makefile context, plus one fix: s5k-tab pad ops take `struct v4l2_subdev_client_info` (v7.4 API). Built with the tablet's config + olddefconfig, LOCALVERSION -1 -> 7.4.0-rc5-gts7xl-1; initramfs = the flashed one with mods/ swapped for 7.4 Wi-Fi modules (scratch swapmods.sh, same selection as stage1/assemble.sh).

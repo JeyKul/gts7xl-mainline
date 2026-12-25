@@ -1,0 +1,38 @@
+From a4438b5b7c9ca745b31c037ce0bfc445be064aa2 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:27:56 +0100
+Subject: [PATCH 106/107] power: supply: max17042: charging status from the
+ average current
+
+On a weak supply (a PC port at about 1 A) the load peaks above the input
+limit, and the status from the instantaneous current flipped between
+charging and discharging every few seconds. Desktops then showed the
+battery as not charging. Use AvgCurrent instead.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ drivers/power/supply/max17042_battery.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/supply/max17042_battery.c b/drivers/power/supply/max17042_battery.c
+index e245284fd299..a0b87449aeec 100644
+--- a/drivers/power/supply/max17042_battery.c
++++ b/drivers/power/supply/max17042_battery.c
+@@ -203,7 +203,12 @@ static int max17042_get_status(struct max17042_chip *chip, int *status)
+ 		return 0;
+ 	}
+ 
+-	ret = regmap_read(chip->regmap, MAX17042_Current, &data);
++	/*
++	 * The average, not the instantaneous current: on a supply that only just
++	 * covers the load, short load peaks would otherwise flip the status to
++	 * discharging every few seconds.
++	 */
++	ret = regmap_read(chip->regmap, MAX17042_AvgCurrent, &data);
+ 	if (ret < 0)
+ 		return ret;
+ 
+-- 
+2.98.0
+

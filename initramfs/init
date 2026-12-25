@@ -20,6 +20,19 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
 done
 [ -n "$udc" ] && echo "$udc" > $G/UDC
 ip addr add 172.16.42.1/24 dev usb0 2>/dev/null; ip link set usb0 up 2>/dev/null
+# Charger plugged into the powered-off tablet: the bootloader asks for charger mode.
+# Only the charging screen runs; userdata stays untouched. Holding power reboots
+# into the system, unplugging powers off.
+if tr '\0' ' ' < /proc/device-tree/chosen/bootargs 2>/dev/null | grep -q 'androidboot.mode=charger'; then
+	echo "gts7xlwifi: charger mode" > /dev/kmsg
+	# The fuel gauge waits for the PMIC ADC (battery thermistor); pca9468 does fast charging
+	for m in qcom-vadc-common qcom_spmi_adc5 qcom-spmi-adc5 thermal_generic_adc thermal-generic-adc pca9468_charger; do
+		[ -e /mods/$m.ko ] && insmod /mods/$m.ko 2>/dev/null
+	done
+	for v in /sys/class/vtconsole/vtcon*/bind; do echo 0 > "$v" 2>/dev/null; done
+	(while :; do setsid -c sh -c 'stty -F /dev/ttyGS0 sane -echo 2>/dev/null; exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done) &
+	while :; do /s1/s1ui --charger; sleep 1; done
+fi
 # Hand over to the system on userdata when it is present
 mkdir -p /mnt/r
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -b /dev/sda36 ] && break; sleep 1; done

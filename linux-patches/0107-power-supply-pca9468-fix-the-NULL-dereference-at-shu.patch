@@ -1,0 +1,45 @@
+From 48bc7663adaca0f097917470344e768920ebffdc Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:40:01 +0100
+Subject: [PATCH 107/107] power: supply: pca9468: fix the NULL dereference at
+ shutdown
+
+The shutdown hook read a power supply from the I2C client data, which
+probe never set. Every power off and reboot oopsed in PID 1, panicked
+and only restarted after panic=30: power off rebooted, and both were
+30 s slow. Keep the driver data in the client and use it directly.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfhyoPxumwQvHqrMzDE
+---
+ drivers/power/supply/pca9468_charger.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/power/supply/pca9468_charger.c b/drivers/power/supply/pca9468_charger.c
+index c06671c898a5..69d1dc85f055 100644
+--- a/drivers/power/supply/pca9468_charger.c
++++ b/drivers/power/supply/pca9468_charger.c
+@@ -607,6 +607,7 @@ static int pca9468_probe(struct i2c_client *client)
+ 		return -ENOMEM;
+ 	pc->dev = dev;
+ 	pc->client = client;
++	i2c_set_clientdata(client, pc);
+ 	pc->enabled = true;
+ 	pc->retry_after = jiffies;
+ 	mutex_init(&pc->lock);
+@@ -674,9 +675,10 @@ static int pca9468_probe(struct i2c_client *client)
+ 
+ static void pca9468_i2c_shutdown(struct i2c_client *client)
+ {
+-	struct pca9468 *pc = power_supply_get_drvdata(i2c_get_clientdata(client) ?: NULL);
++	struct pca9468 *pc = i2c_get_clientdata(client);
+ 
+-	if (!pc)
++	/* Probe may not have got far enough to start anything */
++	if (!pc || IS_ERR_OR_NULL(pc->psy))
+ 		return;
+ 	cancel_delayed_work_sync(&pc->work);
+ 	mutex_lock(&pc->lock);
+-- 
+2.98.0
+
