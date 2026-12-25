@@ -2,6 +2,12 @@
 
 Short dated findings, newest first. Status lives in README.md.
 
+## 2026-12-25 evening: DSI stuck after keyboard detach with DP active (intermittent)
+
+- Once: HDMI dock active, keyboard detached (only SW_TABLET_MODE changes, no SW_LID) -> internal panel black, KDE listed it, external went blue; KWin "Atomic commit failed: EBUSY", dmesg "enc35 frame done timeout", "_dpu_encoder_phys_cmd_wait_for_idle id:35 pp:0 kickoff timeout", "intf1 ctl start interrupt wait failed". Panel comes up (tcon ready) but cmd-mode kickoff never completes; stays dead even with DP disabled, until reboot.
+- After reboot not reproducible: DSI off/on and rotation with DP active, and keyboard detach, all fine. Next time: grab dmesg + /sys/kernel/debug/dri/2/state before touching anything.
+- USB3 through the dock: SS port stays RxDetect (only the hub's USB2 side, 05e3:0610), PS5169 0x40=0xf0 (DP2+USB3, rear) and its init table match stock exactly. Next: flip test (orientation), then QMP USB3 PCS status.
+
 ## 2026-12-25 late: fingerprint through fprintd, lock screen unlock works
 
 - Galaxy Companion's fingerprint page is a plain fprintd client (upstream agcarbajo main 13ed9f7; its "Test" needs fprintd's matched-name patch, not packaged on Arch). gts7xlwifi profile: "-fingerprint" -> "fingerprint" (on the tablet; upstream profile still has the minus).
