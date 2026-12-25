@@ -59,7 +59,7 @@ See the status tables in `README.md`.
 ## Next targets
 
 - [x] Bluetooth: pairing and speaker audio work
-- [ ] Bluetooth: build RFCOMM, BNEP, HID modules
+- [x] Bluetooth: build RFCOMM, BNEP, HID modules (also BT_LE, which was off, and uhid; 2026-12-25)
 - [x] Fast charging: 9V through the MAX77705 mailbox (`rootfs/gts7xl-charge-control`), stock limits; since 2026-11-07 the kernel driver (0053) negotiates it and charge-control only does thermal and charge current
 - [x] Fast charging: service renegotiates 9V after a replug
 - [ ] Fast charging: USB-C controller sometimes reads blank (`fe 00 00`), survived a reboot, cleared by a replug; cause unknown, charges at 5V while blank

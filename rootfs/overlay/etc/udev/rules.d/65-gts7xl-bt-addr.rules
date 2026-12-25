@@ -1,0 +1,3 @@
+# The QCA6390 comes up without a public address (unconfigured): set the tablet's
+# own one each time the controller registers, also after a reload or recovery.
+ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci[0-9]*", ENV{DEVTYPE}=="host", RUN+="/usr/bin/systemctl --no-block start gts7xl-bt-addr.service"
