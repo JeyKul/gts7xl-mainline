@@ -10,7 +10,10 @@ Short dated findings, newest first. Status lives in README.md.
 - Gotchas: never kill the HAL (cancel + quit on SIGTERM); never power-cycle the sensor under a loaded TA (sensor power now held by fplegacy) - both leave every later session at error 1003 until reboot. fp-setup must not rbind /sys (umount -l of that copy unmounted the host's /sys/fs/cgroup: nothing could start; fixed with a tmpfs /sys + rslave binds). Don't build on the tablet (froze GNOME).
 - pacman -Syu done 2026-12-25 with linux-gts7xl ignored (systemd 263, fprintd 1.94.5).
 - Later the same night: enroll via fprintd/Companion works (overlay lift bug: Clutter sequences are new wrappers per event, never compare them; bridge now ends captures on evdev BTN_TOUCH 0; HAL auth cancelled after each result, else fprintd's duplicate-check identify blocks the enroll). Fixed sensor square instead of a finger-following spot (user request). fprintd 1.94.5 + VerifyFingerMatched patch (fingerprint/fprintd/) cross-built and installed: Companion's Test works (user confirmed). pacman IgnorePkg = linux-gts7xl libfprint fprintd.
-- Open: sudo/polkit PAM, GDM login (extension not enabled for the gdm user), packaging (chroot under /home/jey/fp, kernel fp-series into main), upstream profile flip, KDE overlay.
+- KDE Plasma (2026-12-25): native overlay fingerprint/kde/gts7xl-fpspot-wl (C, layer-shell + shm), autostart OnlyShowIn=KDE. Lock screen needs kde_lockscreen_overlay_v1: KWin grants it via X-KDE-Wayland-Interfaces in /usr/share/applications/gts7xl-fpspot.desktop (exe-matched, so no Python), and allow() must come after get_layer_surface (KWin findWindow). Placement: scale from the surface size, rotation from kscreen-doctor (Qt's dpr is wrong at KWin's 2.15). Enroll, unlock, lock screen confirmed by the user.
+- Plasma "Disks & Devices" popup spam was gts7xl-gnss restarting every 5 s (super holds our own Android without gpsd; each attempt mounted vendor+system on loop devices). Now /var/lib/gts7xl-gnss.unavailable + ConditionPathExists.
+- PAM: sudo and polkit-1 try pam_fprintd first (rootfs overlay); GDM dconf db enables fpspot. sudo itself won't prompt while /etc/sudoers.d/zz-claude (NOPASSWD) exists.
+- Open: packaging (chroot under /home/jey/fp, kernel fp-series into main), upstream profile flip, KDE overlay.
 
 ## 2026-12-25 night: FINGERPRINT ENROLL RUNS ON MAINLINE (TA captures)
 
