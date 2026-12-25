@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Drawing tablet mode: while the S Pen draws on a computer, the tablet shows a
 # dark screen (nothing to touch by accident, the panel can sleep) with a short
-# hint. Out: hover the pen in the top-right corner (gts7xl-gadgetd sees the
-# pen) or hold four fingers on the screen.
+# hint. Out: hover the pen in the top-right corner or hold four fingers on
+# the screen (both watched by gts7xl-gadgetd).
 import sys
 import gi
 gi.require_version('Gtk', '4.0')
@@ -18,15 +18,6 @@ window.pad { background: #000; }
 .hint { color: #9a9a9a; font-size: 22px; }
 .corner { color: #444; font-size: 28px; }
 '''
-
-
-def give_back():
-    try:
-        Gio.bus_get_sync(Gio.BusType.SYSTEM).call_sync(
-            'org.gts7xl.Gadget', '/org/gts7xl/Gadget', 'org.gts7xl.Gadget', 'GiveBack',
-            None, None, Gio.DBusCallFlags.NONE, 10000, None)
-    except GLib.Error as e:
-        print('padoverlay:', e.message, file=sys.stderr)
 
 
 class Pad(Gtk.ApplicationWindow):
@@ -49,35 +40,11 @@ class Pad(Gtk.ApplicationWindow):
         self.fullscreen()
         GLib.timeout_add_seconds(6, self.fade)
 
-        # Four fingers held for a moment: give the tablet back
-        self.fingers = 0          # sequences are new wrappers per event: count, don't track
-        self.hold = 0
-        ev = Gtk.EventControllerLegacy()
-        ev.connect('event', self.on_event)
-        self.add_controller(ev)
+        # Four fingers and the pen corner are watched by gts7xl-gadgetd itself
+        # (the compositor may take multi-finger touch for its own gestures)
 
     def fade(self):
         self.hint.set_opacity(0.25)
-        return False
-
-    def on_event(self, ctl, event):
-        t = event.get_event_type()
-        if t == Gdk.EventType.TOUCH_BEGIN:
-            self.fingers += 1
-        elif t in (Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL):
-            self.fingers = max(0, self.fingers - 1)
-        else:
-            return False
-        if self.fingers >= 4 and not self.hold:
-            self.hold = GLib.timeout_add(800, self.fired)
-        elif self.fingers < 4 and self.hold:
-            GLib.source_remove(self.hold)
-            self.hold = 0
-        return True
-
-    def fired(self):
-        self.hold = 0
-        give_back()
         return False
 
 

@@ -318,6 +318,56 @@ class MouseForwarder(Forwarder):
             self.dx = self.dy = self.wheel = self.hwheel = 0
 
 
+class FingerWatch(threading.Thread):
+    """Four fingers held on the touchscreen for a moment: give the tablet back.
+    Read without a grab, so it works whatever the compositor does with touch."""
+
+    def __init__(self, on_exit):
+        super().__init__(daemon=True)
+        self.on_exit = on_exit
+        self.stop = threading.Event()
+
+    def run(self):
+        while not self.stop.is_set():
+            path = find_input('STM FTS Touchscreen')
+            if not path:
+                self.stop.wait(2)
+                continue
+            try:
+                self.watch(path)
+            except OSError as e:
+                log('finger watch:', e)
+                self.stop.wait(1)
+
+    def watch(self, path):
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            slot, active, since = 0, set(), 0.0
+            while not self.stop.is_set():
+                r, _, _ = select.select([fd], [], [], 0.2)
+                if r:
+                    data = os.read(fd, 24 * 64)
+                    for i in range(0, len(data) - 23, 24):
+                        _, _, t, c, v = struct.unpack('llHHi', data[i:i + 24])
+                        if t == EV_ABS and c == 0x2f:          # ABS_MT_SLOT
+                            slot = v
+                        elif t == EV_ABS and c == 0x39:        # ABS_MT_TRACKING_ID
+                            (active.discard if v < 0 else active.add)(slot)
+                now = time.monotonic()
+                if len(active) >= 4:
+                    if not since:
+                        since = now
+                    elif now - since > 0.8:
+                        since = 0.0
+                        active.clear()
+                        log('four fingers: giving the tablet back')
+                        threading.Thread(target=self.on_exit, daemon=True).start()
+                else:
+                    since = 0.0
+        finally:
+            os.close(fd)
+
+
 # --- the gadget ------------------------------------------------------------------
 
 FUNCS = {
@@ -350,6 +400,7 @@ class Gadget:
         self.storage = None         # (fd, name, cdrom)
         self.fwd = {}
         self.uid = None             # desktop user that owns the GUD FunctionFS
+        self.finger = None          # four-finger watch while pen or display mode
         self.load()
 
     def load(self):
@@ -445,6 +496,12 @@ class Gadget:
                 except OSError:
                     # FunctionFS: not bindable until its program wrote descriptors
                     threading.Thread(target=self.bind_later, args=(udc,), daemon=True).start()
+            if self.finger:
+                self.finger.stop.set()
+                self.finger = None
+            if 'pen' in self.enabled or 'display' in self.enabled:
+                self.finger = FingerWatch(self.give_back)
+                self.finger.start()
             for name in self.enabled:
                 func = FUNCS[name][0]
                 if func in HID:
