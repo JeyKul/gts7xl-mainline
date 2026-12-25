@@ -9,6 +9,8 @@ Short dated findings, newest first. Status lives in README.md.
 - Ruled out on the way: PS_HOLD reset type / PSCI SYSTEM_OFF. qcom-pon shutdown type + msm-poweroff ahead of PSCI kept on src/linux-74 branch `pon-pshold-attempt`, not needed.
 - GNOME "not charging": max17042 status from the instantaneous current; a PC port gives ~1.05 A (AICL walks 2 A down), load peaks go above it. 0106: status from AvgCurrent.
 - PPS direct charging did not start at 1 % (vbat 3.57 V, "charge pump not active"), 9 V PD instead. Retest higher.
+- Charging screen look: the bootloader shows its own icon first (160 px JPEG carved from abl.bin, grey #262626 ring + bolt, drawn at 2800/1280 scale = r 144..176 at the screen centre; fb is landscape 2800x1752). Stock One UI's lpm ring (/system/media/charging_vi_level1-4.spi, same r 144..176): gradient arc + round head fading into #6c6c6c, turning; level 1-4 = green/teal/cyan/purple = normal/fast/super fast/2.0. s1ui copies that. User: "great now".
+- .spi = Samsung MAET codec (libmaet.so: maetd_create/decode/config/clone, as /system/bin/lpm uses it). Reference decoder runs on the host: bionic harness + qemu-aarch64 with research/android-system + the runtime APEX (thread count 1 in the create descriptor, else it calls lpm's thread-pool callbacks). Open decoder/encoder = later side project (public repo OK'd by the user).
 - Local build like CI: scratch build-local.sh (src/linux-74 detached at 0105 + 0106/0107, LOCALVERSION -18 so the CI modules still load). WIP from 2026-12-06 (IPA, rpmh debug) saved on branch `wip-ipa-rpmh-dec06`.
 
 ## 2026-12-05 night: Linux 7.4-rc5 through `pacman -Syu`
