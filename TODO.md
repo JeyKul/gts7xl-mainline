@@ -191,3 +191,4 @@ Restore `boot`, `dtbo` and `cache` from `backup/partitions`, then format `userda
 > - [ ] S Pen rotation actions and pairing flow
 
 - [ ] Audio: 64-bit path like the Tab S4 port (user request 2026-12-27); check what the S4 did (sample format / PCM chain) and whether TDM + CS35L41 can carry it
+- [ ] Galaxy Companion: once stock firmware (download + import + hooks: GPS, fingerprint HAL, Wi-Fi BDF) works 100% on the tablet, merge stock-firmware (worktree ~/Projects/galaxy-companion-stock) and gts7xl-fingerprint into the tablet branch and integration, open the PR upstream (agcarbajo/galaxy-companion), then publish the release (user: releases only after this)
