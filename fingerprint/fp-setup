@@ -24,6 +24,10 @@ start) ;;
 *) echo "usage: $0 start|stop" >&2; exit 2 ;;
 esac
 
+# A root gts7xl-fp-extract left while the stack ran: switch to it now, before anything is mounted
+if [ -x "$R.new/fp-hal" ] && ! awk -v r="$R/" 'index($2, r) == 1 { f = 1 } END { exit !f }' /proc/self/mounts; then
+	rm -rf --one-file-system "$R" && mv "$R.new" "$R"
+fi
 [ -x "$R/fp-hal" ] || { echo "fp-setup: no HAL root in $R (run gts7xl-fp-extract)" >&2; exit 1; }
 set -e
 mkdir -p "$STATE/biometrics" /run/gts7xl-fp

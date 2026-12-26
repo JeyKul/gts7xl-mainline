@@ -12,10 +12,12 @@ shim) and starts gts7xl-fplegacy + gts7xl-fpbridge. Nothing is redistributed.
 vendor and system come from $GALAXY_COMPANION_STOCK/{vendor,system}.img when
 Galaxy Companion downloaded them, else from super (attach() in gts7xl-firstboot),
 both read-only. --vendor/--system take already extracted trees instead.
-Exit 0: root built; 78: Samsung's HAL is not there (or gts7xl-fingerprint is
+While gts7xl-fplegacy runs, a changed root is left in root.new and fp-setup
+switches to it at the next boot (--force: stop the services and switch now).
+Exit 0: root built (or staged, or unchanged); 78: Samsung's HAL is not there (or gts7xl-fingerprint is
 not installed), retrying cannot help; 1: anything else.
 """
-import argparse, contextlib, glob, importlib.machinery, importlib.util, os, re, shutil
+import argparse, contextlib, glob, hashlib, importlib.machinery, importlib.util, os, re, shutil
 import struct, subprocess, sys, tempfile, zipfile
 
 FIRSTBOOT = os.environ.get('GTS7XL_FIRSTBOOT', '/usr/local/sbin/gts7xl-firstboot')
@@ -252,6 +254,22 @@ class Partition:
             self.fb.run('losetup', '--detach', self.dev)
 
 
+def same_tree(a, b):
+    """Same files with the same contents (directories that only differ in empty dirs count as same)."""
+    def files(r):
+        out = {}
+        for d, _, fs in os.walk(r):
+            for f in fs:
+                p = os.path.join(d, f)
+                with open(p, 'rb') as h:
+                    out[os.path.relpath(p, r)] = hashlib.sha256(h.read()).hexdigest()
+        return out
+    try:
+        return files(a) == files(b)
+    except OSError:
+        return False
+
+
 def systemctl(*a):
     return subprocess.run(['systemctl'] + list(a), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           text=True).stdout.strip()
@@ -273,16 +291,15 @@ def main():
         return 78
     live = a.root == ROOT and os.geteuid() == 0 and systemctl('is-system-running') not in ('', 'offline')
     running = live and systemctl('is-active', SERVICES[1]) == 'active'
-    if running and not a.force:
-        print('FAILED: %s is running; --force stops it (a TA already loaded this boot then needs a reboot)'
-              % SERVICES[1])
-        return 1
-    if running:
+    # A running stack keeps its root: the new one waits in root.new for fp-setup
+    # at the next boot (restarting now would reload the TA, which needs a reboot)
+    stage = running and not a.force
+    if running and a.force:
         subprocess.run(['systemctl', 'stop'] + list(SERVICES))
     # The service binds /dev, /proc, /sys and the templates in there: never delete through them
     with open('/proc/self/mounts') as f:
         busy = [l.split()[1] for l in f if l.split()[1].startswith(a.root + '/')]
-    if busy:
+    if busy and not stage:
         print('FAILED: still mounted: %s (stop %s first)' % (' '.join(busy), SERVICES[1]))
         return 1
     os.makedirs(os.path.dirname(a.root), mode=0o700, exist_ok=True)
@@ -299,6 +316,13 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
         print('FAILED: %s' % e)
         return 78 if isinstance(e, (Missing, FileNotFoundError)) else 1
+    if stage:
+        if same_tree(tmp, a.root):
+            shutil.rmtree(tmp)
+            print('fingerprint root: unchanged')
+        else:
+            print('fingerprint root: new one in %s, used from the next boot' % tmp)
+        return 0
     shutil.rmtree(a.root, ignore_errors=True)
     os.rename(tmp, a.root)
     n = sum(len(f) for _, _, f in os.walk(a.root))
