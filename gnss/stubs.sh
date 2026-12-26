@@ -5,7 +5,7 @@ set -e
 O=$1
 mkdir -p "$O"
 {
-	for f in printf fflush putchar puts sleep pthread_create __libc_init __stack_chk_fail socket bind recv close; do
+	for f in printf fflush putchar puts sleep pthread_create __libc_init __stack_chk_fail socket bind recv close getenv open read strtod clock_gettime; do
 		echo "void $f(void) {}"
 	done
 	echo "void *stdout;"

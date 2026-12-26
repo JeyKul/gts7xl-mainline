@@ -8,7 +8,7 @@ nc -U), they start; NMEA from the HAL goes to every client; a while after the
 last one leaves, both stop and the chip is powered off. gpsd switches the chip's
 GPS_PWR_EN line itself, through a file this service mirrors onto TLMM 91.
 """
-import os, selectors, signal, socket, subprocess, sys, threading, time
+import json, os, selectors, shutil, signal, socket, subprocess, sys, threading, time, urllib.request
 
 ROOT = os.environ.get('GTS7XL_GNSS_ROOT', '/var/lib/gts7xl-gnss/root')
 SOCK = '/run/gts7xl-gnss/nmea.sock'
@@ -17,6 +17,20 @@ LIBS = '/apex/com.android.runtime/lib64/bionic:/apex/com.android.runtime/lib64:/
 GPIO_LINE = 91            # GPS_PWR_EN on the TLMM
 LINGER = 15               # seconds the chip stays on after the last client
 HAL_DELAY = 3             # gpsd must be listening before the HAL connects
+# Assistance Android gives the chip (without it every start is a cold start):
+# Broadcom's LTO orbit predictions, refreshed daily like gps.xml's LtoSyncThresholdDays,
+# and a reference position: our own last fix, else a Wi-Fi/IP estimate from beaconDB
+# (the service GeoClue itself uses). Both are optional; failures only cost time to fix.
+STATE = '/var/lib/gts7xl-gnss'
+LTO_URLS = ('https://gllto.glpals.com/7day/v5/latest/lto2.dat',
+            'https://gllto1.glpals.com/7day/v5/latest/lto2.dat',
+            'https://gllto2.glpals.com/7day/v5/latest/lto2.dat')
+LTO = STATE + '/lto2.dat'
+LTO_IN_ROOT = '/data/vendor/gps/lto2.dat'      # gps.xml LtoDir, seen by gpsd and the HAL
+LTO_MAX_AGE = 24 * 3600
+LAST_FIX = STATE + '/last-fix.json'
+LAST_FIX_MAX_AGE = 7 * 24 * 3600
+GEOLOCATE = 'https://api.beacondb.net/v1/geolocate'
 
 
 def log(*a):
@@ -73,6 +87,78 @@ class Power(threading.Thread):
         self.proc = None
 
 
+def fresh_lto():
+    """lto2.dat no older than a day in the root, downloading when needed."""
+    try:
+        if time.time() - os.path.getmtime(LTO) < LTO_MAX_AGE:
+            return LTO
+    except OSError:
+        pass
+    for url in LTO_URLS:
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'gts7xl-gnss'})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = r.read()
+            if len(data) > 10000:
+                with open(LTO + '.new', 'wb') as f:
+                    f.write(data)
+                os.replace(LTO + '.new', LTO)
+                log('lto: %d bytes from %s' % (len(data), url))
+                return LTO
+        except Exception as e:
+            log('lto: %s: %s' % (url, e))
+    return LTO if os.path.exists(LTO) else None
+
+
+def wifi_networks():
+    out = subprocess.run(['nmcli', '-t', '-e', 'no', '-f', 'BSSID,SIGNAL', 'device', 'wifi', 'list', '--rescan', 'no'],
+                         capture_output=True, text=True, timeout=10).stdout
+    nets = []
+    for line in out.splitlines():
+        mac, _, sig = line.rpartition(':')
+        if mac.count(':') == 5 and sig.isdigit():
+            # nmcli reports 0..100; beaconDB wants dBm
+            nets.append({'macAddress': mac.lower(), 'signalStrength': int(sig) // 2 - 100})
+    return nets
+
+
+def reference_location():
+    """'lat lon accuracy' for the HAL, or ''."""
+    try:
+        with open(LAST_FIX) as f:
+            fix = json.load(f)
+        if time.time() - fix['time'] < LAST_FIX_MAX_AGE:
+            # we may have moved since: a city-sized radius is still a great start
+            return '%.6f %.6f %d' % (fix['lat'], fix['lon'], 5000)
+    except (OSError, ValueError, KeyError):
+        pass
+    try:
+        body = json.dumps({'considerIp': True, 'wifiAccessPoints': wifi_networks()}).encode()
+        req = urllib.request.Request(GEOLOCATE, data=body, headers={'Content-Type': 'application/json',
+                                                                     'User-Agent': 'gts7xl-gnss'})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            ans = json.load(r)
+        loc, acc = ans['location'], max(float(ans.get('accuracy', 50000)), 100.0)
+        log('reference location from beaconDB, accuracy %d m' % acc)
+        return '%.6f %.6f %d' % (loc['lat'], loc['lng'], acc)
+    except Exception as e:
+        log('reference location: %s' % e)
+        return ''
+
+
+def remember_fix(line):
+    """'#FIX lat lon alt A acc B' from the HAL: keep it as the next reference."""
+    try:
+        f = line.split()
+        lat, lon = float(f[1]), float(f[2])
+        if lat or lon:
+            with open(LAST_FIX + '.new', 'w') as out:
+                json.dump({'lat': lat, 'lon': lon, 'time': time.time()}, out)
+            os.replace(LAST_FIX + '.new', LAST_FIX)
+    except (ValueError, IndexError, OSError):
+        pass
+
+
 class Session:
     """gpsd and the HAL client in the Android root."""
     def __init__(self, chip):
@@ -86,8 +172,8 @@ class Session:
             if ROOT + '/' + d not in have:
                 subprocess.run(['mount', '--bind', '/' + d, ROOT + '/' + d], check=True)
 
-    def chroot(self, *argv, **kw):
-        return subprocess.Popen(['chroot', ROOT] + list(argv), env={'LD_LIBRARY_PATH': LIBS},
+    def chroot(self, *argv, env=None, **kw):
+        return subprocess.Popen(['chroot', ROOT] + list(argv), env=dict(env or {}, LD_LIBRARY_PATH=LIBS),
                                 stdin=subprocess.DEVNULL, **kw)
 
     def start(self):
@@ -96,10 +182,18 @@ class Session:
             f.write('0')
         self.power = Power(self.chip)
         self.power.start()
+        env = {}
+        lto = fresh_lto()
+        if lto:
+            shutil.copyfile(lto, ROOT + LTO_IN_ROOT)
+            env['GTS7XL_XTRA'] = LTO_IN_ROOT
+        ref = reference_location()
+        if ref:
+            env['GTS7XL_REFLOC'] = ref
         self.gpsd = self.chroot('/vendor/bin/hw/gpsd', '-c', '/vendor/etc/gnss/gps.linux.xml',
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(HAL_DELAY)
-        self.hal = self.chroot('/gnss-hal', stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.hal = self.chroot('/gnss-hal', env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
         log('started')
 
     def alive(self):
@@ -177,7 +271,9 @@ def main():
                                 c.send(l + b'\r\n')
                             except (BlockingIOError, OSError):
                                 pass       # a slow reader misses this sentence
-                    elif l.startswith(b'#') and not l.startswith(b'#FIX'):
+                    elif l.startswith(b'#FIX'):
+                        remember_fix(l.decode(errors='replace'))
+                    elif l.startswith(b'#'):
                         log('hal:', l.decode(errors='replace'))
 
         if clients:

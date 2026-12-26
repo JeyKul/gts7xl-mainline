@@ -16,6 +16,13 @@ void *dlsym(void *, const char *);
 char *dlerror(void);
 typedef unsigned long pthread_t;
 int pthread_create(pthread_t *, const void *, void *(*)(void *), void *);
+char *getenv(const char *);
+int open(const char *, int, ...);
+long read(int, void *, unsigned long);
+int close(int);
+double strtod(const char *, char **);
+struct timespec { long tv_sec, tv_nsec; };
+int clock_gettime(int, struct timespec *);
 
 /* hardware/libhardware/include/hardware/hardware.h */
 struct hw_module_t;
@@ -85,7 +92,7 @@ typedef struct { size_t size; void (*init)(AGpsCallbacks *); } AGpsInterface;
 typedef struct { void (*request_setid)(uint32_t); void (*request_refloc)(uint32_t); pthread_t (*create_thread_cb)(const char *, void (*)(void *), void *); } AGpsRilCallbacks;
 typedef struct { size_t size; void (*init)(AGpsRilCallbacks *); } AGpsRilInterface;
 typedef struct { void (*download_request_cb)(void); pthread_t (*create_thread_cb)(const char *, void (*)(void *), void *); } GpsXtraCallbacks;
-typedef struct { size_t size; int (*init)(GpsXtraCallbacks *); } GpsXtraInterface;
+typedef struct { size_t size; int (*init)(GpsXtraCallbacks *); int (*inject_xtra_data)(char *, int); } GpsXtraInterface;
 typedef struct { void (*notify_cb)(void *); pthread_t (*create_thread_cb)(const char *, void (*)(void *), void *); } GpsNiCallbacks;
 typedef struct { size_t size; void (*init)(GpsNiCallbacks *); } GpsNiInterface;
 typedef struct { void (*transition)(void); void (*status)(void); void (*add)(void); void (*remove)(void); void (*pause)(void); void (*resume)(void); pthread_t (*create_thread_cb)(const char *, void (*)(void *), void *); } GpsGeofenceCallbacks;
@@ -144,11 +151,61 @@ static GpsCallbacks cb = {
 
 static void on_u32(uint32_t v) { }
 
+/*
+ * Assistance the Android framework normally gives the chip; without it every
+ * start is a cold start that needs minutes of clean signal. The service
+ * passes what it has through the environment:
+ *   GTS7XL_XTRA    Broadcom LTO prediction file (lto2.dat) inside this root
+ *   GTS7XL_REFLOC  "lat lon accuracy_m": last own fix, else a Wi-Fi/IP guess
+ */
+static const GpsXtraInterface *xtra_if;
+static volatile int xtra_wanted;
+static char xtra_buf[4 << 20];
+
+static void on_xtra_request(void) { xtra_wanted = 1; printf("#XTRA request\n"); fflush(stdout); }
+
+static void inject_xtra(void)
+{
+	const char *path = getenv("GTS7XL_XTRA");
+	long n = 0, r;
+	int fd;
+
+	if (!xtra_if || !xtra_if->inject_xtra_data || !path || (fd = open(path, 0)) < 0)
+		return;
+	while (n < (long)sizeof(xtra_buf) && (r = read(fd, xtra_buf + n, sizeof(xtra_buf) - n)) > 0)
+		n += r;
+	close(fd);
+	if (n > 0)
+		printf("#XTRA inject %ld bytes: %d\n", n, xtra_if->inject_xtra_data(xtra_buf, (int)n));
+	fflush(stdout);
+}
+
+static void inject_assistance(const GpsInterface *gps)
+{
+	struct timespec now, boot;
+	const char *loc = getenv("GTS7XL_REFLOC");
+
+	/* UTC from the (NTP-synced) system clock, referenced to boot time */
+	clock_gettime(0 /* CLOCK_REALTIME */, &now);
+	clock_gettime(7 /* CLOCK_BOOTTIME */, &boot);
+	printf("#time %d\n", gps->inject_time((GpsUtcTime)now.tv_sec * 1000 + now.tv_nsec / 1000000,
+					     (int64_t)boot.tv_sec * 1000 + boot.tv_nsec / 1000000, 100));
+	if (loc && *loc) {
+		char *e;
+		double lat = strtod(loc, &e), lon = strtod(e, &e), acc = strtod(e, &e);
+
+		if (acc > 0)
+			printf("#refloc %d\n", gps->inject_location(lat, lon, (float)acc));
+	}
+	inject_xtra();
+	fflush(stdout);
+}
+
 static void init_extensions(const GpsInterface *gps)
 {
 	static AGpsCallbacks agps_cb = { on_nop, on_thread };
 	static AGpsRilCallbacks ril_cb = { on_u32, on_u32, on_thread };
-	static GpsXtraCallbacks xtra_cb = { on_void, on_thread };
+	static GpsXtraCallbacks xtra_cb = { on_xtra_request, on_thread };
 	static GpsNiCallbacks ni_cb = { on_nop, on_thread };
 	static GpsGeofenceCallbacks geo_cb = { on_void, on_void, on_void, on_void, on_void, on_void, on_thread };
 	/* What Samsung's HAL sends on this tablet (gpsd log: AGPS_TYPE=3) */
@@ -162,6 +219,7 @@ static void init_extensions(const GpsInterface *gps)
 
 	printf("#ext xtra=%p ni=%p geo=%p agps=%p ril=%p cfg=%p\n", xtra, ni, geo, agps, ril, cfg);
 	if (xtra) xtra->init(&xtra_cb);
+	xtra_if = xtra;
 	if (ni) ni->init(&ni_cb);
 	if (geo) geo->init(&geo_cb);
 	if (agps) agps->init(&agps_cb);
@@ -193,9 +251,15 @@ int main(int argc, char **argv)
 	fflush(stdout);
 	init_extensions(gps);
 	sleep(3);	/* the HAL's IPC link to gpsd comes up asynchronously */
+	inject_assistance(gps);
 	printf("#mode %d\n", gps->set_position_mode(0 /* standalone */, 0 /* periodic */, 1000, 0, 0));
 	printf("#start %d\n", gps->start());
 	fflush(stdout);
-	for (;;)
-		sleep(60);
+	for (;;) {
+		sleep(5);
+		if (xtra_wanted) {	/* the chip asks again; the service keeps the file fresh */
+			xtra_wanted = 0;
+			inject_xtra();
+		}
+	}
 }
