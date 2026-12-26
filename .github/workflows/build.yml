@@ -141,6 +141,9 @@ jobs:
           gh release download modules -p 'libfprint-gts7xl-*' -p 'fprintd-gts7xl-*' -p 'gts7xl-fingerprint-*' \
             -D module-repo || echo "no fingerprint packages in the modules release yet"
           # linux-gts7xl: the remaining modules plus this boot image; then the repo database
+          # gts7xl-device: the meta package the installer installs, so pacman -Syu keeps every
+          # package the tablet needs (packages/gts7xl-device.depends) installed and updated
+          python3 tools/module-repo.py meta module-repo "1.${GITHUB_RUN_NUMBER}-1" packages/gts7xl-device.depends
           python3 tools/module-repo.py kernel modroot module-repo artifact/boot.img rootfs/linux-gts7xl.install
           cp module-repo/linux-gts7xl-*.pkg.tar.gz artifact/
           (cd artifact && sha256sum boot.img modules.tar.gz linux-gts7xl-*.pkg.tar.gz > SHA256SUMS)

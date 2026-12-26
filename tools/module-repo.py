@@ -210,9 +210,19 @@ def kernel_of(root):
 def main():
     """modules <modroot> <out>: move optional modules into packages
     kernel <modroot> <out> <boot.img> <hook>: package linux-gts7xl, then write the db
-    add <gts7xl.db> <pkg.tar.gz>...: put packages built elsewhere into an existing db"""
+    add <gts7xl.db> <pkg.tar.gz>...: put packages built elsewhere into an existing db
+    meta <out> <version> <depends file>: gts7xl-device, which only depends on what the tablet needs"""
     if sys.argv[1:2] == ["add"] and len(sys.argv) > 3:
         add_to_db(sys.argv[2], sys.argv[3:])
+        return
+    if sys.argv[1:2] == ["meta"] and len(sys.argv) == 5:
+        out, version, listing = sys.argv[2:5]
+        os.makedirs(out, exist_ok=True)
+        with open(listing) as f:
+            deps = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+        print("packaged", make_pkg(out, "gts7xl-device", version,
+                                   "Galaxy Tab S7+ (SM-T970): everything the tablet needs, kept installed and updated",
+                                   [], "", depends=deps))
         return
     mode, root, out = sys.argv[1:4]
     os.makedirs(out, exist_ok=True)

@@ -37,14 +37,6 @@ SigLevel = Optional TrustAll
 Server = https://github.com/JeyKul/gts7xl-mainline/releases/download/modules
 CONF
 pacman -Syu --noconfirm --needed --overwrite '/etc/dconf/*' $BASE $PKGS
-# S Pen remote and actions, keyboard cover keys, haptics: Galaxy Companion
-# (github.com/agcarbajo/galaxy-companion), packaged in the [gts7xl] repo
-pacman -S --noconfirm --needed galaxy-companion || echo "galaxy-companion is not in the [gts7xl] repo"
-# Under-display fingerprint reader: fprintd + libfprint with the gts7xl driver, the
-# TA service and bridge (fingerprint/ in the project). Samsung's HAL comes later
-# from the tablet's own firmware (gts7xl-fp-extract, run by gts7xl-stock-blobs)
-pacman -S --noconfirm --needed libfprint-gts7xl fprintd-gts7xl gts7xl-fingerprint ||
-	echo "the fingerprint packages are not in the [gts7xl] repo"
 
 # Sensor DSP client, see sensord/ in the project. gcc only for the build.
 if [ -d /tmp/gts7xl-sensord-src ]; then
@@ -110,6 +102,11 @@ if [ -f /tmp/linux-gts7xl.pkg.tar.gz ]; then
 	GTS7XL_NO_BOOT_WRITE=1 pacman -U --noconfirm /tmp/linux-gts7xl.pkg.tar.gz
 	rm -f /tmp/linux-gts7xl.pkg.tar.gz
 fi
+# gts7xl-device pulls in everything the tablet needs from the [gts7xl] repo and keeps it
+# updated with pacman -Syu: Galaxy Companion (S Pen, cover keys, haptics), the fingerprint
+# stack (libfprint/fprintd with the gts7xl driver, TA service, GNOME and KDE sensor spot);
+# Samsung's fingerprint HAL comes later from the tablet's own firmware (gts7xl-stock-blobs)
+GTS7XL_NO_BOOT_WRITE=1 pacman -S --noconfirm --needed gts7xl-device
 for k in /usr/lib/modules/*/; do depmod -a "$(basename "$k")"; done
 # Snapshots on btrfs: one before and after each pacman run (snap-pac), the last
 # 10 kept; rescue mode (Vol Up at power on) rolls back to any of them

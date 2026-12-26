@@ -1,0 +1,7 @@
+# Everything the Galaxy Tab S7+ needs; the installer installs gts7xl-device and every
+# pacman -Syu then keeps these installed and updated (add a line to ship a new one)
+linux-gts7xl
+gts7xl-fingerprint
+libfprint-gts7xl
+fprintd-gts7xl
+galaxy-companion
