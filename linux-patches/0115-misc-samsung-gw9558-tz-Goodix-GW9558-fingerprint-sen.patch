@@ -1,0 +1,437 @@
+From 52a9707e167cd9f327489547f0dd673c1d274357 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:30:52 +0100
+Subject: [PATCH 115/117] misc: samsung-gw9558-tz: Goodix GW9558 fingerprint
+ sensor behind TrustZone
+
+The Galaxy Tab S7+'s under-display optical sensor sits on QUP SE7, an SPI
+bus owned by TrustZone: Samsung's trusted application does the captures.
+Linux only powers the sensor, pulses its reset and keeps the SE7 clocks,
+the QUP interconnects and CX voted while a capture runs. /dev/goodix_fp
+offers the ioctls of Samsung's fps_gw9558 driver that the stock HAL uses
+and /sys/class/fingerprint/fingerprint the attributes it reads (position,
+rb, model from the devicetree).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfmLzCSJZoaKJ72cSGd
+---
+ drivers/misc/Kconfig             |   8 +
+ drivers/misc/Makefile            |   1 +
+ drivers/misc/samsung-gw9558-tz.c | 377 +++++++++++++++++++++++++++++++
+ 3 files changed, 386 insertions(+)
+ create mode 100644 drivers/misc/samsung-gw9558-tz.c
+
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index d44da508571a..84240d86f80e 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -583,6 +583,14 @@ config TC9564_PCI
+ 	  quirk causes the ranges property in the endpoint's devicetree
+ 	  node to be updated dynamically.
+ 
++config SAMSUNG_GW9558_TZ
++	tristate "Goodix GW9558 fingerprint sensor behind TrustZone"
++	depends on OF && GPIOLIB && COMMON_CLK
++	help
++	  Power, reset and SPI clock control for the Goodix GW9558 under-display
++	  fingerprint sensor of the Samsung Galaxy Tab S7+, whose SPI bus belongs
++	  to TrustZone. Provides /dev/goodix_fp for Samsung's userspace.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index 52b838b540ca..ced3725500a2 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -73,3 +73,4 @@ obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_INTEL_SSEI)	+= issei/
+ obj-$(CONFIG_TC9564_PCI)	+= tc9564-pci.o
+ obj-$(CONFIG_TIMED_VIBRATOR)	+= timed-vibrator.o
++obj-$(CONFIG_SAMSUNG_GW9558_TZ)	+= samsung-gw9558-tz.o
+diff --git a/drivers/misc/samsung-gw9558-tz.c b/drivers/misc/samsung-gw9558-tz.c
+new file mode 100644
+index 000000000000..d7e6ff96f8bb
+--- /dev/null
++++ b/drivers/misc/samsung-gw9558-tz.c
+@@ -0,0 +1,377 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Goodix GW9558 under-display fingerprint sensor, TrustZone-owned SPI.
++ *
++ * On the Galaxy Tab S7+ the sensor sits on QUP SE7, whose SPI bus belongs to
++ * TrustZone: Samsung's trusted application talks to the sensor itself. Linux
++ * only powers the sensor, pulses its reset line and keeps the SE7 clock on
++ * while the TA captures. This driver gives Samsung's userspace the same
++ * /dev/goodix_fp ioctls and /sys/class/fingerprint/fingerprint attributes as
++ * the downstream gw9558x driver, nothing more.
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/fs.h>
++#include <linux/gpio/consumer.h>
++#include <linux/interconnect.h>
++#include <linux/pm_runtime.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/uaccess.h>
++
++#define GF_IOC_MAGIC		'g'
++#define GF_IOC_INIT		_IOR(GF_IOC_MAGIC, 0, u8)
++#define GF_IOC_RESET		_IO(GF_IOC_MAGIC, 2)
++#define GF_IOC_ENABLE_SPI_CLK	_IOW(GF_IOC_MAGIC, 5, u32)
++#define GF_IOC_DISABLE_SPI_CLK	_IO(GF_IOC_MAGIC, 6)
++#define GF_IOC_ENABLE_POWER	_IO(GF_IOC_MAGIC, 7)
++#define GF_IOC_DISABLE_POWER	_IO(GF_IOC_MAGIC, 8)
++#define GF_IOC_GET_FW_INFO	_IOR(GF_IOC_MAGIC, 11, u8)
++#define GF_IOC_SET_SENSOR_TYPE	_IOW(GF_IOC_MAGIC, 18, unsigned int)
++#define GF_IOC_POWER_CONTROL	_IOW(GF_IOC_MAGIC, 19, unsigned int)
++#define GF_IOC_SPEEDUP		_IOW(GF_IOC_MAGIC, 20, unsigned int)
++#define GF_MODEL_INFO		_IOR(GF_IOC_MAGIC, 23, unsigned int)
++
++#define GW9558_SPI_HZ		25000000
++#define GW9558_MODEL_LEN	10
++
++/* Downstream sensor types: -2 out of order ... 6 Goodix */
++#define SENSOR_OOO		-2
++#define SENSOR_UNKNOWN		-1
++#define SENSOR_FAILED		0
++#define SENSOR_MAXIMUM		7
++
++static const char * const gw9558_clk_names[] = { "se", "m-ahb", "s-ahb" };
++static const char * const gw9558_icc_names[] = { "qup-core", "qup-config", "qup-memory" };
++
++struct gw9558 {
++	struct device *dev;
++	struct miscdevice misc;
++	struct device *class_dev;
++	struct gpio_desc *power;
++	struct gpio_desc *reset;
++	struct clk_bulk_data clks[ARRAY_SIZE(gw9558_clk_names)];
++	struct clk_bulk_data core_clks[2];
++	struct icc_path *icc[ARRAY_SIZE(gw9558_icc_names)];
++	struct mutex lock;
++	bool powered;
++	bool clk_on;
++	int sensortype;
++	const char *position;
++	const char *rb;
++	char model[GW9558_MODEL_LEN];
++};
++
++static const struct class fingerprint_class = { .name = "fingerprint" };
++
++static void gw9558_power(struct gw9558 *gf, bool on)
++{
++	if (on == gf->powered)
++		return;
++
++	if (on) {
++		gpiod_set_value_cansleep(gf->power, 1);
++		usleep_range(11000, 11050);
++		gpiod_set_value_cansleep(gf->reset, 1);
++	} else {
++		gpiod_set_value_cansleep(gf->reset, 0);
++		usleep_range(11000, 11050);
++		gpiod_set_value_cansleep(gf->power, 0);
++	}
++	gf->powered = on;
++}
++
++static void gw9558_reset(struct gw9558 *gf)
++{
++	gpiod_set_value_cansleep(gf->reset, 0);
++	usleep_range(3000, 3050);
++	gpiod_set_value_cansleep(gf->reset, 1);
++}
++
++static int gw9558_clk(struct gw9558 *gf, bool on)
++{
++	int ret;
++
++	if (on == gf->clk_on)
++		return 0;
++
++	if (on) {
++		ret = clk_set_rate(gf->clks[0].clk, GW9558_SPI_HZ);
++		if (ret)
++			dev_warn(gf->dev, "SE clock rate: %d\n", ret);
++		ret = clk_bulk_prepare_enable(ARRAY_SIZE(gf->clks), gf->clks);
++		if (ret)
++			return ret;
++	} else {
++		clk_bulk_disable_unprepare(ARRAY_SIZE(gf->clks), gf->clks);
++	}
++	gf->clk_on = on;
++	return 0;
++}
++
++static long gw9558_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct gw9558 *gf = container_of(file->private_data, struct gw9558, misc);
++	void __user *uarg = (void __user *)arg;
++	unsigned int val;
++	u8 byte;
++	int ret = 0;
++
++	if (_IOC_TYPE(cmd) != GF_IOC_MAGIC)
++		return -ENOTTY;
++
++	guard(mutex)(&gf->lock);
++
++	switch (cmd) {
++	case GF_IOC_INIT:
++		byte = 0;
++		return copy_to_user(uarg, &byte, 1) ? -EFAULT : 0;
++	case GF_IOC_RESET:
++		gw9558_reset(gf);
++		break;
++	case GF_IOC_ENABLE_SPI_CLK:
++		ret = gw9558_clk(gf, true);
++		break;
++	case GF_IOC_DISABLE_SPI_CLK:
++		ret = gw9558_clk(gf, false);
++		break;
++	case GF_IOC_ENABLE_POWER:
++		gw9558_power(gf, true);
++		break;
++	case GF_IOC_DISABLE_POWER:
++		gw9558_power(gf, false);
++		break;
++	case GF_IOC_POWER_CONTROL:
++		if (copy_from_user(&val, uarg, sizeof(val)))
++			return -EFAULT;
++		if (val > 1)
++			return -EINVAL;
++		gw9558_power(gf, val);
++		break;
++	case GF_IOC_GET_FW_INFO:
++		byte = 1;
++		return copy_to_user(uarg, &byte, 1) ? -EFAULT : 0;
++	case GF_IOC_SET_SENSOR_TYPE:
++		if (copy_from_user(&val, uarg, sizeof(val)))
++			return -EFAULT;
++		if ((int)val < SENSOR_OOO || (int)val >= SENSOR_MAXIMUM)
++			gf->sensortype = SENSOR_UNKNOWN;
++		else if (!((int)val == SENSOR_OOO && gf->sensortype == SENSOR_FAILED))
++			gf->sensortype = (int)val;
++		dev_info(gf->dev, "sensor type %d\n", gf->sensortype);
++		break;
++	case GF_IOC_SPEEDUP:
++		/* a CPU boost request: nothing to do here */
++		break;
++	case GF_MODEL_INFO:
++		return copy_to_user(uarg, gf->model, GW9558_MODEL_LEN) ? -EFAULT : 0;
++	default:
++		/* the downstream driver accepts and ignores its reserved numbers */
++		if (_IOC_NR(cmd) <= 24)
++			break;
++		return -ENOTTY;
++	}
++	return ret;
++}
++
++static const struct file_operations gw9558_fops = {
++	.owner = THIS_MODULE,
++	.unlocked_ioctl = gw9558_ioctl,
++	.compat_ioctl = compat_ptr_ioctl,
++	.open = nonseekable_open,
++};
++
++static ssize_t type_check_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct gw9558 *gf = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%d\n", gf->sensortype);
++}
++static DEVICE_ATTR_RO(type_check);
++
++static ssize_t vendor_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "GOODIX\n");
++}
++static DEVICE_ATTR_RO(vendor);
++
++static ssize_t name_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "GW9558\n");
++}
++static DEVICE_ATTR_RO(name);
++
++static ssize_t adm_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "1\n");
++}
++static DEVICE_ATTR_RO(adm);
++
++static ssize_t position_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct gw9558 *gf = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%s\n", gf->position ?: "");
++}
++static DEVICE_ATTR_RO(position);
++
++static ssize_t rb_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct gw9558 *gf = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%s\n", gf->rb ?: "");
++}
++static DEVICE_ATTR_RO(rb);
++
++static struct attribute *gw9558_attrs[] = {
++	&dev_attr_type_check.attr,
++	&dev_attr_vendor.attr,
++	&dev_attr_name.attr,
++	&dev_attr_adm.attr,
++	&dev_attr_position.attr,
++	&dev_attr_rb.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(gw9558);
++
++static void gw9558_off(void *data)
++{
++	struct gw9558 *gf = data;
++
++	gw9558_clk(gf, false);
++	gw9558_power(gf, false);
++}
++
++static void gw9558_misc_deregister(void *data)
++{
++	misc_deregister(data);
++}
++
++static void gw9558_unregister_class_dev(void *data)
++{
++	device_unregister(data);
++}
++
++static int gw9558_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	const char *model = NULL;
++	struct gw9558 *gf;
++	int i, ret;
++
++	gf = devm_kzalloc(dev, sizeof(*gf), GFP_KERNEL);
++	if (!gf)
++		return -ENOMEM;
++	gf->dev = dev;
++	gf->sensortype = SENSOR_UNKNOWN;
++	mutex_init(&gf->lock);
++
++	gf->power = devm_gpiod_get(dev, "power", GPIOD_OUT_LOW);
++	if (IS_ERR(gf->power))
++		return dev_err_probe(dev, PTR_ERR(gf->power), "power gpio\n");
++	gf->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(gf->reset))
++		return dev_err_probe(dev, PTR_ERR(gf->reset), "reset gpio\n");
++
++	for (i = 0; i < ARRAY_SIZE(gw9558_clk_names); i++)
++		gf->clks[i].id = gw9558_clk_names[i];
++	ret = devm_clk_bulk_get(dev, ARRAY_SIZE(gf->clks), gf->clks);
++	if (ret)
++		return dev_err_probe(dev, ret, "clocks\n");
++
++	/*
++	 * TrustZone claims the serial engine for the TA when it loads it, and
++	 * it can only do that with QUP wrapper 0 clocked: keep the wrapper core
++	 * clocks, the QUP interconnect paths and CX up, as downstream's QUP
++	 * driver does for SE7 on Android.
++	 */
++	gf->core_clks[0].id = "core-2x";
++	gf->core_clks[1].id = "core";
++	ret = devm_clk_bulk_get_optional(dev, ARRAY_SIZE(gf->core_clks), gf->core_clks);
++	if (ret)
++		return dev_err_probe(dev, ret, "wrapper core clocks\n");
++	ret = clk_bulk_prepare_enable(ARRAY_SIZE(gf->core_clks), gf->core_clks);
++	if (ret)
++		return ret;
++	for (i = 0; i < ARRAY_SIZE(gw9558_icc_names); i++) {
++		gf->icc[i] = devm_of_icc_get(dev, gw9558_icc_names[i]);
++		if (IS_ERR(gf->icc[i]))
++			return dev_err_probe(dev, PTR_ERR(gf->icc[i]), "%s\n", gw9558_icc_names[i]);
++		icc_set_bw(gf->icc[i], kBps_to_icc(76800), kBps_to_icc(76800));
++	}
++	ret = devm_pm_runtime_enable(dev);
++	if (ret)
++		return ret;
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret)
++		dev_warn(dev, "power domain: %d\n", ret);
++
++	of_property_read_string(dev->of_node, "samsung,position", &gf->position);
++	of_property_read_string(dev->of_node, "samsung,rb", &gf->rb);
++	of_property_read_string(dev->of_node, "samsung,model", &model);
++	if (model)
++		strscpy(gf->model, model, sizeof(gf->model));
++
++	ret = devm_add_action_or_reset(dev, gw9558_off, gf);
++	if (ret)
++		return ret;
++
++	gf->misc.minor = MISC_DYNAMIC_MINOR;
++	gf->misc.name = "goodix_fp";
++	gf->misc.fops = &gw9558_fops;
++	gf->misc.parent = dev;
++	ret = misc_register(&gf->misc);
++	if (ret)
++		return ret;
++	ret = devm_add_action_or_reset(dev, gw9558_misc_deregister, &gf->misc);
++	if (ret)
++		return ret;
++
++	gf->class_dev = device_create_with_groups(&fingerprint_class, dev, MKDEV(0, 0),
++						  gf, gw9558_groups, "fingerprint");
++	if (IS_ERR(gf->class_dev))
++		return PTR_ERR(gf->class_dev);
++
++	return devm_add_action_or_reset(dev, gw9558_unregister_class_dev, gf->class_dev);
++}
++
++static const struct of_device_id gw9558_of_match[] = {
++	{ .compatible = "samsung,gw9558-tz" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, gw9558_of_match);
++
++static struct platform_driver gw9558_driver = {
++	.probe = gw9558_probe,
++	.driver = {
++		.name = "samsung-gw9558-tz",
++		.of_match_table = gw9558_of_match,
++	},
++};
++
++static int __init gw9558_init(void)
++{
++	int ret = class_register(&fingerprint_class);
++
++	if (ret)
++		return ret;
++	ret = platform_driver_register(&gw9558_driver);
++	if (ret)
++		class_unregister(&fingerprint_class);
++	return ret;
++}
++module_init(gw9558_init);
++
++static void __exit gw9558_exit(void)
++{
++	platform_driver_unregister(&gw9558_driver);
++	class_unregister(&fingerprint_class);
++}
++module_exit(gw9558_exit);
++
++MODULE_DESCRIPTION("Goodix GW9558 power and clock control for a TrustZone-owned sensor");
++MODULE_LICENSE("GPL");
+-- 
+2.98.0
+

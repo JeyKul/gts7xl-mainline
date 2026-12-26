@@ -1,0 +1,89 @@
+From 2780fdf7aa5d337cb40e6ac39d728582b87b6ec8 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:31:07 +0100
+Subject: [PATCH 117/117] arm64: dts: qcom: sm8250-samsung-gts7xlwifi:
+ fingerprint sensor and TA memory
+
+The Goodix GW9558 under the display: power gpio117, reset gpio127, the
+QUP wrapper 0 SE7 clocks, interconnects and CX for samsung-gw9558-tz, and
+the sensor position/rb/model strings of Samsung's DT for the HAL. Reserve
+the 40 MB qsee-region at 0xe0000000 that gts7xl-qsee bridges for the
+securefp image and its commands, and a 96 MB default CMA below 4 GB.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfmLzCSJZoaKJ72cSGd
+---
+ .../dts/qcom/sm8250-samsung-gts7xlwifi.dts    | 60 +++++++++++++++++++
+ 1 file changed, 60 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index dfa9261a17e2..ab750683eedd 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -1743,3 +1743,63 @@ &mdss_dp_out {
+ 	data-lanes = <0 1>;
+ 	remote-endpoint = <&usb_1_qmpphy_dp_in>;
+ };
++
++/*
++ * Under-display fingerprint sensor (Goodix GW9558). Its SPI bus (QUP SE7,
++ * gpio20-23) belongs to TrustZone; Linux only powers it, resets it and keeps
++ * the SE7 clock on while Samsung's trusted application captures.
++ */
++/ {
++	fingerprint {
++		compatible = "samsung,gw9558-tz";
++		clocks = <&gcc GCC_QUPV3_WRAP0_S7_CLK>,
++			 <&gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>,
++			 <&gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>,
++			 <&gcc GCC_QUPV3_WRAP0_CORE_2X_CLK>,
++			 <&gcc GCC_QUPV3_WRAP0_CORE_CLK>;
++		clock-names = "se", "m-ahb", "s-ahb", "core-2x", "core";
++		interconnects = <&qup_virt MASTER_QUP_CORE_0 0 &qup_virt SLAVE_QUP_CORE_0 0>,
++				<&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_QUP_0 0>,
++				<&aggre2_noc MASTER_QUP_0 0 &mc_virt SLAVE_EBI_CH0 0>;
++		interconnect-names = "qup-core", "qup-config", "qup-memory";
++		power-domains = <&rpmhpd RPMHPD_CX>;
++		power-gpios = <&tlmm 117 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&tlmm 127 GPIO_ACTIVE_HIGH>;
++		pinctrl-0 = <&fps_default>;
++		pinctrl-names = "default";
++		samsung,position = "13.30,0.00,9.10,9.10,14.80,14.80,12.00,12.00,5.00";
++		samsung,rb = "500,187,-1,FFFFFF";
++		samsung,model = "T975";
++	};
++};
++
++&tlmm {
++	fps_default: fps-default-state {
++		pins = "gpio117", "gpio127";
++		function = "gpio";
++		bias-pull-down;
++	};
++};
++
++/*
++ * Fingerprint TA memory. TrustZone takes the securefp image (18 MB) and its
++ * 2 MB commands only from one region bridged as a whole, like stock's
++ * qseecom_ta_mem heap: gts7xl-qsee (region=1) bridges qsee-region once.
++ * The default CMA, below 4 GB like stock's qseecom pools, holds the
++ * listener and log buffers; the 32 MB default is too small.
++ */
++&{/reserved-memory} {
++	qsee_region: qsee-region@e0000000 {
++		compatible = "gts7xl,qsee-region";
++		reg = <0x0 0xe0000000 0x0 0x2800000>;
++		no-map;
++	};
++
++	linux,cma {
++		compatible = "shared-dma-pool";
++		reusable;
++		size = <0x0 0x6000000>;
++		alloc-ranges = <0x0 0xa4000000 0x0 0x17000000>;
++		linux,cma-default;
++	};
++};
+-- 
+2.98.0
+

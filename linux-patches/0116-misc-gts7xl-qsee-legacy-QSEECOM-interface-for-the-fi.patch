@@ -1,0 +1,402 @@
+From 02bb04b342bea0a91d6a8fd684d1d7c1008320a4 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:30:52 +0100
+Subject: [PATCH 116/117] misc: gts7xl-qsee: legacy QSEECOM interface for the
+ fingerprint stack
+
+/dev/gts7xl-qsee lets a userspace daemon (fplegacy) load trusted
+applications and send them commands over the legacy SCM path, the way
+the stock Android qseecom driver did. TrustZone on the SM8250 only takes
+the 18 MB securefp image and its 2 MB commands from a pre-bridged region:
+with region=1 the reserved node gts7xl,qsee-region is bridged once at
+init, each loaded app's image stays in place and the command buffers
+(request, then response, as stock's shared buffer) sit above 32 MB.
+Listener and log buffers come from a TZMEM pool.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfmLzCSJZoaKJ72cSGd
+---
+ drivers/misc/Kconfig       |   8 +
+ drivers/misc/Makefile      |   1 +
+ drivers/misc/gts7xl-qsee.c | 341 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 350 insertions(+)
+ create mode 100644 drivers/misc/gts7xl-qsee.c
+
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index 84240d86f80e..c3c6f440630a 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -583,6 +583,14 @@ config TC9564_PCI
+ 	  quirk causes the ranges property in the endpoint's devicetree
+ 	  node to be updated dynamically.
+ 
++config GTS7XL_QSEE
++	tristate "Legacy QSEECOM app commands for the Galaxy Tab S7+"
++	depends on QCOM_SCM && QCOM_QSEECOM && QCOM_TZMEM
++	help
++	  /dev/gts7xl-qsee: look up a loaded QSEECom app by name and send it
++	  commands with large buffers through the legacy SCM interface, for
++	  Samsung's fingerprint stack.
++
+ config SAMSUNG_GW9558_TZ
+ 	tristate "Goodix GW9558 fingerprint sensor behind TrustZone"
+ 	depends on OF && GPIOLIB && COMMON_CLK
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index ced3725500a2..07fd1989743a 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -74,3 +74,4 @@ obj-$(CONFIG_INTEL_SSEI)	+= issei/
+ obj-$(CONFIG_TC9564_PCI)	+= tc9564-pci.o
+ obj-$(CONFIG_TIMED_VIBRATOR)	+= timed-vibrator.o
+ obj-$(CONFIG_SAMSUNG_GW9558_TZ)	+= samsung-gw9558-tz.o
++obj-$(CONFIG_GTS7XL_QSEE)	+= gts7xl-qsee.o
+diff --git a/drivers/misc/gts7xl-qsee.c b/drivers/misc/gts7xl-qsee.c
+new file mode 100644
+index 000000000000..8ab41a8b6c56
+--- /dev/null
++++ b/drivers/misc/gts7xl-qsee.c
+@@ -0,0 +1,341 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Legacy QSEECOM app commands for the Galaxy Tab S7+ fingerprint stack.
++ *
++ * Samsung's fingerprint TA (securefp) is a legacy QSEECom app. QTEE loads it
++ * through its QSEEComCompat objects (/dev/tee0), but those carry only small
++ * inline buffers, and the TA's commands are 2 MB requests with 2 MB
++ * responses. The legacy SCM path Android used passes physical addresses
++ * instead and has no such limit: mainline qcom_scm still provides it for its
++ * own clients (app lookup by name, app send with TZMEM buffers). This driver
++ * gives a privileged userspace daemon those two calls, nothing else.
++ */
++
++#include <linux/firmware/qcom/qcom_scm.h>
++#include <linux/firmware/qcom/qcom_tzmem.h>
++#include <linux/fs.h>
++#include <linux/mm.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/mutex.h>
++#include <linux/dma-mapping.h>
++#include <linux/platform_device.h>
++#include <linux/uaccess.h>
++
++#define GTS7XL_QSEE_MAX		(8U << 20)
++
++struct gts7xl_qsee_lookup {
++	char name[64];
++	__u32 app_id;
++};
++
++struct gts7xl_qsee_send {
++	__u32 app_id;
++	__u32 req_len;
++	__u32 rsp_len;
++	__u32 pad;
++	__u64 req;
++	__u64 rsp;
++};
++
++struct gts7xl_qsee_load {
++	__u64 image;		/* .mdt followed by each .bNN */
++	__u32 mdt_len;
++	__u32 img_len;
++	__u32 library;		/* cmnlib: a services image */
++	__u32 app_id;
++};
++
++#define GTS7XL_QSEE_LOOKUP	_IOWR('Q', 1, struct gts7xl_qsee_lookup)
++#define GTS7XL_QSEE_LOAD	_IOWR('Q', 3, struct gts7xl_qsee_load)
++#define GTS7XL_QSEE_SHUTDOWN	_IOW('Q', 4, __u32)
++/* listener ID in the low 16 bits, shared buffer size in KiB above */
++#define GTS7XL_QSEE_LISTENER	_IOW('Q', 5, __u32)
++/* the stock secure app region: qseecom "secapp-region" in the vendor DT */
++#define GTS7XL_QSEE_REGION	_IO('Q', 6)
++/* QSEE's log: register a 32 KB ring once, then read it whole */
++#define GTS7XL_QSEE_LOG		_IO('Q', 7)
++#define GTS7XL_QSEE_LOG_SIZE	32768
++#define GTS7XL_SECAPP_BASE	0x82400000
++#define GTS7XL_SECAPP_SIZE	0x3a00000
++#define GTS7XL_QSEE_IMAGE_MAX	(32U << 20)
++#define GTS7XL_QSEE_SEND	_IOWR('Q', 2, struct gts7xl_qsee_send)
++
++static struct qcom_tzmem_pool *pool;
++static void *qsee_log;
++static struct platform_device *dmadev;
++/*
++ * Experiment: stock qseecom places app images in a fixed pool covered by one
++ * SHM bridge created at init. With "region", images go to the start of the
++ * reserved node gts7xl,qsee-region, bridged once as a whole.
++ */
++static bool region;
++#define REGION_SB_OFF	(32U << 20)	/* images below, command buffers above */
++static size_t region_next;	/* TZ keeps using a loaded app's image: never reuse it */
++module_param(region, bool, 0444);
++static phys_addr_t region_pa;
++static size_t region_size;
++static void *region_va;
++static u64 region_bridge;
++
++static bool plain_cma;
++module_param(plain_cma, bool, 0644);
++MODULE_PARM_DESC(plain_cma, "app images from plain CMA, without an SHM bridge (experiment)");
++static DEFINE_MUTEX(lock);
++
++static long gts7xl_qsee_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	void __user *uarg = (void __user *)arg;
++
++	switch (cmd) {
++	case GTS7XL_QSEE_LOOKUP: {
++		struct gts7xl_qsee_lookup l;
++		int ret;
++
++		if (copy_from_user(&l, uarg, sizeof(l)))
++			return -EFAULT;
++		l.name[sizeof(l.name) - 1] = 0;
++		ret = qcom_scm_qseecom_app_get_id(l.name, &l.app_id);
++		if (ret)
++			return ret;
++		return copy_to_user(uarg, &l, sizeof(l)) ? -EFAULT : 0;
++	}
++	case GTS7XL_QSEE_LOAD: {
++		struct gts7xl_qsee_load l;
++		void *img;
++		int ret;
++
++		if (copy_from_user(&l, uarg, sizeof(l)))
++			return -EFAULT;
++		if (!l.mdt_len || l.mdt_len > l.img_len || l.img_len > GTS7XL_QSEE_IMAGE_MAX)
++			return -EINVAL;
++		guard(mutex)(&lock);
++		if (region_va) {
++			phys_addr_t pa = region_pa + region_next;
++
++			if (region_next + l.img_len > REGION_SB_OFF)
++				return -E2BIG;
++			pr_info("gts7xl-qsee: load %u bytes (mdt %u) at %pa, bridged region\n",
++				l.img_len, l.mdt_len, &pa);
++			if (copy_from_user(region_va + region_next, u64_to_user_ptr(l.image), l.img_len))
++				ret = -EFAULT;
++			else
++				ret = qcom_scm_qseecom_app_load_pa(pa, l.mdt_len, l.img_len,
++								   l.library, &l.app_id);
++			if (!ret)
++				region_next += ALIGN(l.img_len, SZ_1M);
++		} else if (plain_cma) {
++			dma_addr_t pa;
++			size_t sz = PAGE_ALIGN(l.img_len);
++
++			img = dma_alloc_coherent(&dmadev->dev, sz, &pa, GFP_KERNEL);
++			if (!img)
++				return -ENOMEM;
++			pr_info("gts7xl-qsee: load %u bytes (mdt %u) at %pad, plain CMA\n",
++				l.img_len, l.mdt_len, &pa);
++			if (copy_from_user(img, u64_to_user_ptr(l.image), l.img_len))
++				ret = -EFAULT;
++			else
++				ret = qcom_scm_qseecom_app_load_pa(pa, l.mdt_len, l.img_len,
++								   l.library, &l.app_id);
++			dma_free_coherent(&dmadev->dev, sz, img, pa);
++		} else {
++			img = qcom_tzmem_alloc(pool, PAGE_ALIGN(l.img_len), GFP_KERNEL);
++			if (!img)
++				return -ENOMEM;
++			pr_info("gts7xl-qsee: load %u bytes (mdt %u) at %pa\n", l.img_len, l.mdt_len,
++				&(phys_addr_t){ qcom_tzmem_to_phys(img) });
++			if (copy_from_user(img, u64_to_user_ptr(l.image), l.img_len))
++				ret = -EFAULT;
++			else
++				ret = qcom_scm_qseecom_app_load(img, l.mdt_len, l.img_len,
++								l.library, &l.app_id);
++			qcom_tzmem_free(img);
++		}
++		if (ret)
++			return ret;
++		return copy_to_user(uarg, &l, sizeof(l)) ? -EFAULT : 0;
++	}
++	case GTS7XL_QSEE_LISTENER: {
++		__u32 v;
++		size_t len;
++		void *sb;
++
++		if (copy_from_user(&v, uarg, sizeof(v)))
++			return -EFAULT;
++		len = (size_t)(v >> 16) << 10;
++		if (!len || len > SZ_4M)
++			return -EINVAL;
++		guard(mutex)(&lock);
++		/* kept for as long as the module lives: TZ owns it now */
++		sb = qcom_tzmem_alloc(pool, len, GFP_KERNEL);
++		if (!sb)
++			return -ENOMEM;
++		return qcom_scm_qseecom_register_listener(v & 0xffff,
++							  qcom_tzmem_to_phys(sb), len);
++	}
++	case GTS7XL_QSEE_LOG: {
++		int ret;
++
++		guard(mutex)(&lock);
++		if (!qsee_log) {
++			qsee_log = qcom_tzmem_alloc(pool, GTS7XL_QSEE_LOG_SIZE, GFP_KERNEL);
++			if (!qsee_log)
++				return -ENOMEM;
++			memset(qsee_log, 0, GTS7XL_QSEE_LOG_SIZE);
++			ret = qcom_scm_qseecom_register_log_buf(qcom_tzmem_to_phys(qsee_log),
++								GTS7XL_QSEE_LOG_SIZE);
++			if (ret) {
++				qcom_tzmem_free(qsee_log);
++				qsee_log = NULL;
++				return ret;
++			}
++		}
++		return copy_to_user(uarg, qsee_log, GTS7XL_QSEE_LOG_SIZE) ? -EFAULT : 0;
++	}
++	case GTS7XL_QSEE_REGION:
++		guard(mutex)(&lock);
++		return qcom_scm_qseecom_app_region_notify(GTS7XL_SECAPP_BASE, GTS7XL_SECAPP_SIZE);
++	case GTS7XL_QSEE_SHUTDOWN: {
++		__u32 id;
++
++		if (copy_from_user(&id, uarg, sizeof(id)))
++			return -EFAULT;
++		guard(mutex)(&lock);
++		return qcom_scm_qseecom_app_shutdown(id);
++	}
++	case GTS7XL_QSEE_SEND: {
++		struct gts7xl_qsee_send s;
++		void *req, *rsp;
++		int ret;
++
++		if (copy_from_user(&s, uarg, sizeof(s)))
++			return -EFAULT;
++		if (!s.req_len || !s.rsp_len ||
++		    s.req_len > GTS7XL_QSEE_MAX || s.rsp_len > GTS7XL_QSEE_MAX)
++			return -EINVAL;
++
++		guard(mutex)(&lock);
++		if (region_va) {
++			/*
++			 * Request then response in the bridged region, as stock's sb
++			 * buffer, after the area app images are loaded from: TZ may keep
++			 * using an image's pages once the app runs.
++			 */
++			void *va = region_va + REGION_SB_OFF;
++			phys_addr_t pa = region_pa + REGION_SB_OFF;
++			/*
++			 * The response directly after the request, as in stock's shared
++			 * buffer: securefp rejects (status 51) a response that is not.
++			 */
++			size_t off = s.req_len;
++
++			if (REGION_SB_OFF + off + s.rsp_len > region_size)
++				return -E2BIG;
++			if (copy_from_user(va, u64_to_user_ptr(s.req), s.req_len) ||
++			    copy_from_user(va + off, u64_to_user_ptr(s.rsp), s.rsp_len))
++				return -EFAULT;
++			ret = qcom_scm_qseecom_app_send_pa(s.app_id, pa, s.req_len, pa + off, s.rsp_len);
++			if (!ret && (copy_to_user(u64_to_user_ptr(s.req), va, s.req_len) ||
++				     copy_to_user(u64_to_user_ptr(s.rsp), va + off, s.rsp_len)))
++				ret = -EFAULT;
++			return ret;
++		}
++		req = qcom_tzmem_alloc(pool, PAGE_ALIGN(s.req_len), GFP_KERNEL);
++		rsp = qcom_tzmem_alloc(pool, PAGE_ALIGN(s.rsp_len), GFP_KERNEL);
++		if (!req || !rsp) {
++			ret = -ENOMEM;
++			goto out;
++		}
++		if (copy_from_user(req, u64_to_user_ptr(s.req), s.req_len) ||
++		    copy_from_user(rsp, u64_to_user_ptr(s.rsp), s.rsp_len)) {
++			ret = -EFAULT;
++			goto out;
++		}
++		ret = qcom_scm_qseecom_app_send(s.app_id, req, s.req_len, rsp, s.rsp_len);
++		if (!ret && (copy_to_user(u64_to_user_ptr(s.req), req, s.req_len) ||
++			     copy_to_user(u64_to_user_ptr(s.rsp), rsp, s.rsp_len)))
++			ret = -EFAULT;
++out:
++		if (req)
++			qcom_tzmem_free(req);
++		if (rsp)
++			qcom_tzmem_free(rsp);
++		return ret;
++	}
++	}
++	return -ENOTTY;
++}
++
++static const struct file_operations gts7xl_qsee_fops = {
++	.owner = THIS_MODULE,
++	.unlocked_ioctl = gts7xl_qsee_ioctl,
++	.open = nonseekable_open,
++};
++
++static struct miscdevice gts7xl_qsee_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "gts7xl-qsee",
++	.fops = &gts7xl_qsee_fops,
++	.mode = 0600,
++};
++
++static int __init gts7xl_qsee_init(void)
++{
++	struct qcom_tzmem_pool_config config = {
++		.policy = QCOM_TZMEM_POLICY_ON_DEMAND,
++		.max_size = 64U << 20,
++	};
++	int ret;
++
++	if (!qcom_scm_is_available())
++		return -EPROBE_DEFER;
++	dmadev = platform_device_register_simple("gts7xl-qsee-dma", -1, NULL, 0);
++	if (IS_ERR(dmadev))
++		return PTR_ERR(dmadev);
++	dma_coerce_mask_and_coherent(&dmadev->dev, DMA_BIT_MASK(32));
++	pool = qcom_tzmem_pool_new(&config);
++	if (IS_ERR(pool))
++		return PTR_ERR(pool);
++	if (region) {
++		struct device_node *np = of_find_compatible_node(NULL, NULL, "gts7xl,qsee-region");
++		struct resource r;
++
++		if (np && !of_address_to_resource(np, 0, &r)) {
++			region_pa = r.start;
++			region_size = resource_size(&r);
++			region_va = memremap(region_pa, region_size, MEMREMAP_WC);
++			ret = region_va ? qcom_tzmem_shm_bridge_create(region_pa, region_size,
++								       &region_bridge) : -ENOMEM;
++			pr_info("gts7xl-qsee: region %pa + %zu, bridge %d\n", &region_pa,
++				region_size, ret);
++			if (ret && region_va) {
++				memunmap(region_va);
++				region_va = NULL;
++			}
++		}
++		of_node_put(np);
++	}
++	ret = misc_register(&gts7xl_qsee_misc);
++	if (ret)
++		qcom_tzmem_pool_free(pool);
++	return ret;
++}
++module_init(gts7xl_qsee_init);
++
++static void __exit gts7xl_qsee_exit(void)
++{
++	misc_deregister(&gts7xl_qsee_misc);
++	if (region_va) {
++		qcom_tzmem_shm_bridge_delete(region_bridge);
++		memunmap(region_va);
++	}
++	qcom_tzmem_pool_free(pool);
++	platform_device_unregister(dmadev);
++}
++module_exit(gts7xl_qsee_exit);
++
++MODULE_DESCRIPTION("Legacy QSEECOM app lookup and send for the Galaxy Tab S7+");
++MODULE_LICENSE("GPL");
+-- 
+2.98.0
+

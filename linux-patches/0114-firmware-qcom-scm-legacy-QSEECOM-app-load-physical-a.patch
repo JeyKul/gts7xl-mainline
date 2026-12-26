@@ -1,0 +1,286 @@
+From 511f6ce3f09503023f96d9086a92aa6c9343bccd Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:30:39 +0100
+Subject: [PATCH 114/117] firmware: qcom: scm: legacy QSEECOM app load,
+ physical-address send, listeners
+
+Samsung's fingerprint stack on the Galaxy Tab S7+ talks to its trusted
+application (securefp) the way Android's downstream qseecom did: the app
+image and the command buffers are physical addresses in a region bridged
+to TrustZone. Add the QSEE_OS/APP_MGR calls for that path: app and
+library load (cmd 1/7) by physical address, shutdown, sending with
+physical request/response addresses, the listener and log buffer
+registration and the app region notify. The error message names the
+failing call.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SnjAfmLzCSJZoaKJ72cSGd
+---
+ drivers/firmware/qcom/qcom_scm.c       | 203 ++++++++++++++++++++++++-
+ include/linux/firmware/qcom/qcom_scm.h |  10 ++
+ 2 files changed, 206 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index b1a821d3b1bc..a9ebcfe6a925 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -119,6 +119,13 @@ enum qcom_scm_qseecom_tz_cmd_app {
+ 	QSEECOM_TZ_CMD_APP_LOOKUP		= 3,
+ };
+ 
++/* QSEE_OS / APP_MGR commands, as downstream qseecom issues them */
++enum qcom_scm_qseecom_tz_cmd_app_mgr {
++	QSEECOM_TZ_CMD_APP_START		= 1,
++	QSEECOM_TZ_CMD_APP_SHUTDOWN		= 2,
++	QSEECOM_TZ_CMD_LOAD_SERVICES_IMAGE	= 7,
++};
++
+ enum qcom_scm_qseecom_tz_cmd_info {
+ 	QSEECOM_TZ_CMD_INFO_VERSION		= 3,
+ };
+@@ -2063,7 +2070,8 @@ static int qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
+ 		res->resp_type, res->data);
+ 
+ 	if (status) {
+-		dev_err(__scm->dev, "qseecom: scm call failed with error %d\n", status);
++		dev_err(__scm->dev, "qseecom: scm call %x/%x/%x failed with error %d (a1 %lld a2 %llx a3 %llx)\n",
++			desc->owner, desc->svc, desc->cmd, status, res->result, res->resp_type, res->data);
+ 		return status;
+ 	}
+ 
+@@ -2186,16 +2194,20 @@ EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_get_id);
+  */
+ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
+ 			      void *rsp, size_t rsp_size)
++{
++	return qcom_scm_qseecom_app_send_pa(app_id, qcom_tzmem_to_phys(req), req_size,
++					    qcom_tzmem_to_phys(rsp), rsp_size);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send);
++
++/* The same, for buffers the caller placed and shared with TrustZone itself */
++int qcom_scm_qseecom_app_send_pa(u32 app_id, phys_addr_t req_phys, size_t req_size,
++				 phys_addr_t rsp_phys, size_t rsp_size)
+ {
+ 	struct qcom_scm_qseecom_resp res = {};
+ 	struct qcom_scm_desc desc = {};
+-	phys_addr_t req_phys;
+-	phys_addr_t rsp_phys;
+ 	int status;
+ 
+-	req_phys = qcom_tzmem_to_phys(req);
+-	rsp_phys = qcom_tzmem_to_phys(rsp);
+-
+ 	desc.owner = QSEECOM_TZ_OWNER_TZ_APPS;
+ 	desc.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER;
+ 	desc.cmd = QSEECOM_TZ_CMD_APP_SEND;
+@@ -2218,7 +2230,184 @@ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
+ 
+ 	return 0;
+ }
+-EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send);
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send_pa);
++
++/**
++ * qcom_scm_qseecom_app_load() - Load a QSEECOM app (or the common library).
++ * @image:   TZMEM buffer: the .mdt file followed by each .bNN segment file.
++ * @mdt_len: Size of the .mdt part.
++ * @img_len: Size of the whole buffer.
++ * @library: Load a services image (cmnlib) instead of an app.
++ * @app_id:  The new app's ID (apps only).
++ *
++ * The legacy QSEECOM load that Android's qseecom driver performs. TrustZone
++ * authenticates the image and copies it into its own memory; the buffer can
++ * be freed afterwards.
++ *
++ * Return: Zero on success, -EEXIST if already loaded, nonzero on failure.
++ */
++int qcom_scm_qseecom_app_load(void *image, size_t mdt_len, size_t img_len,
++			      bool library, u32 *app_id)
++{
++	return qcom_scm_qseecom_app_load_pa(qcom_tzmem_to_phys(image), mdt_len,
++					    img_len, library, app_id);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_load);
++
++/* The same, for an image the caller placed and shared with TrustZone itself */
++int qcom_scm_qseecom_app_load_pa(phys_addr_t image, size_t mdt_len, size_t img_len,
++				 bool library, u32 *app_id)
++{
++	struct qcom_scm_qseecom_resp res = {};
++	struct qcom_scm_desc desc = {};
++	int status;
++
++	desc.owner = QSEECOM_TZ_OWNER_QSEE_OS;
++	desc.svc = QSEECOM_TZ_SVC_APP_MGR;
++	desc.cmd = library ? QSEECOM_TZ_CMD_LOAD_SERVICES_IMAGE : QSEECOM_TZ_CMD_APP_START;
++	desc.arginfo = QCOM_SCM_ARGS(3, QCOM_SCM_VAL, QCOM_SCM_VAL, QCOM_SCM_VAL);
++	desc.args[0] = mdt_len;
++	desc.args[1] = img_len;
++	desc.args[2] = image;
++
++	status = qcom_scm_qseecom_call(&desc, &res);
++	if (status)
++		return status;
++
++	dev_info(__scm->dev, "qseecom: %s load: result %lld type %llx data %llx\n",
++		 library ? "library" : "app", res.result, res.resp_type, res.data);
++	if (res.result != QSEECOM_RESULT_SUCCESS)
++		return -EIO;
++	if (app_id && !library) {
++		if (res.resp_type != QSEECOM_SCM_RES_APP_ID)
++			return -EINVAL;
++		*app_id = res.data;
++	}
++	return 0;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_load_pa);
++
++/**
++ * qcom_scm_qseecom_register_listener() - Register a QSEECOM listener service.
++ * @id:   Listener ID (0xa file system, 0x2000 RPMB, ...).
++ * @buf:  Physical address of its TZMEM shared buffer.
++ * @len:  Size of that buffer.
++ *
++ * Tries the smcinvoke-aware variant first, as downstream qseecom does.
++ *
++ * Return: Zero on success, nonzero on failure.
++ */
++int qcom_scm_qseecom_register_listener(u32 id, phys_addr_t buf, size_t len)
++{
++	struct qcom_scm_qseecom_resp res = {};
++	struct qcom_scm_desc desc = {};
++	int status;
++
++	desc.owner = QSEECOM_TZ_OWNER_QSEE_OS;
++	desc.svc = 2;	/* listener management */
++	desc.cmd = 6;	/* register, smcinvoke-aware */
++	desc.arginfo = QCOM_SCM_ARGS(3, QCOM_SCM_VAL, QCOM_SCM_RW, QCOM_SCM_VAL);
++	desc.args[0] = id;
++	desc.args[1] = buf;
++	desc.args[2] = len;
++
++	status = qcom_scm_qseecom_call(&desc, &res);
++	if (status) {
++		desc.cmd = 1;	/* plain register */
++		memset(&res, 0, sizeof(res));
++		status = qcom_scm_qseecom_call(&desc, &res);
++	}
++	dev_info(__scm->dev, "qseecom: listener %#x: status %d result %lld\n",
++		 id, status, res.result);
++	if (status)
++		return status;
++	return res.result == QSEECOM_RESULT_SUCCESS ? 0 : -EIO;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_register_listener);
++
++/**
++ * qcom_scm_qseecom_app_region_notify() - Tell QSEE where its app region is.
++ * @addr: Physical base of the secure app region (reserved, no-map).
++ * @size: Its size.
++ *
++ * Downstream qseecom sends this unless the bootloader already did.
++ *
++ * Return: Zero on success, nonzero on failure.
++ */
++int qcom_scm_qseecom_app_region_notify(phys_addr_t addr, size_t size)
++{
++	struct qcom_scm_qseecom_resp res = {};
++	struct qcom_scm_desc desc = {};
++	int status;
++
++	desc.owner = QSEECOM_TZ_OWNER_QSEE_OS;
++	desc.svc = QSEECOM_TZ_SVC_APP_MGR;
++	desc.cmd = 5;
++	desc.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL);
++	desc.args[0] = addr;
++	desc.args[1] = size;
++
++	status = qcom_scm_qseecom_call(&desc, &res);
++	dev_info(__scm->dev, "qseecom: app region %pa+%#zx: status %d result %lld\n",
++		 &addr, size, status, res.result);
++	if (status)
++		return status;
++	return res.result == QSEECOM_RESULT_SUCCESS ? 0 : -EIO;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_region_notify);
++
++/**
++ * qcom_scm_qseecom_register_log_buf() - Give QSEE a buffer for its log.
++ * @buf: Physical address of a TZMEM buffer.
++ * @len: Its size.
++ *
++ * Return: Zero on success, nonzero on failure.
++ */
++int qcom_scm_qseecom_register_log_buf(phys_addr_t buf, size_t len)
++{
++	struct qcom_scm_qseecom_resp res = {};
++	struct qcom_scm_desc desc = {};
++	int status;
++
++	desc.owner = QSEECOM_TZ_OWNER_QSEE_OS;
++	desc.svc = QSEECOM_TZ_SVC_APP_MGR;
++	desc.cmd = 6;
++	desc.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL);
++	desc.args[0] = buf;
++	desc.args[1] = len;
++
++	status = qcom_scm_qseecom_call(&desc, &res);
++	dev_info(__scm->dev, "qseecom: log buffer: status %d result %lld\n", status, res.result);
++	if (status)
++		return status;
++	return res.result == QSEECOM_RESULT_SUCCESS ? 0 : -EIO;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_register_log_buf);
++
++/**
++ * qcom_scm_qseecom_app_shutdown() - Unload a QSEECOM app.
++ * @app_id: The app to unload.
++ *
++ * Return: Zero on success, nonzero on failure.
++ */
++int qcom_scm_qseecom_app_shutdown(u32 app_id)
++{
++	struct qcom_scm_qseecom_resp res = {};
++	struct qcom_scm_desc desc = {};
++	int status;
++
++	desc.owner = QSEECOM_TZ_OWNER_QSEE_OS;
++	desc.svc = QSEECOM_TZ_SVC_APP_MGR;
++	desc.cmd = QSEECOM_TZ_CMD_APP_SHUTDOWN;
++	desc.arginfo = QCOM_SCM_ARGS(1, QCOM_SCM_VAL);
++	desc.args[0] = app_id;
++
++	status = qcom_scm_qseecom_call(&desc, &res);
++	if (status)
++		return status;
++	return res.result == QSEECOM_RESULT_SUCCESS ? 0 : -EIO;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_shutdown);
+ 
+ /*
+  * We do not yet support re-entrant calls via the qseecom interface. To prevent
+diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+index a0a6bc0229c4..2798825d4e3b 100644
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -143,6 +143,16 @@ int qcom_scm_shm_bridge_delete(u64 handle);
+ int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id);
+ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
+ 			      void *rsp, size_t rsp_size);
++int qcom_scm_qseecom_app_load(void *image, size_t mdt_len, size_t img_len,
++			      bool library, u32 *app_id);
++int qcom_scm_qseecom_app_send_pa(u32 app_id, phys_addr_t req_phys, size_t req_size,
++				 phys_addr_t rsp_phys, size_t rsp_size);
++int qcom_scm_qseecom_app_load_pa(phys_addr_t image, size_t mdt_len, size_t img_len,
++				 bool library, u32 *app_id);
++int qcom_scm_qseecom_app_shutdown(u32 app_id);
++int qcom_scm_qseecom_register_log_buf(phys_addr_t buf, size_t len);
++int qcom_scm_qseecom_app_region_notify(phys_addr_t addr, size_t size);
++int qcom_scm_qseecom_register_listener(u32 id, phys_addr_t buf, size_t len);
+ 
+ #else /* CONFIG_QCOM_QSEECOM */
+ 
+-- 
+2.98.0
+
