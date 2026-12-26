@@ -38,7 +38,7 @@ jobs:
           echo 'Dir::Cache::archives "/cache/apt";' > /etc/apt/apt.conf.d/90cache
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y ccache build-essential bc bison flex libssl-dev \
-            libelf-dev device-tree-compiler cpio kmod git curl python3 gh ca-certificates \
+            libelf-dev device-tree-compiler cpio kmod git curl python3 gh ca-certificates zstd \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross clang lld
           # The initramfs runs on the tablet: take an arm64 static busybox
           cat > /etc/apt/sources.list.d/arm64.sources <<'SRC'
