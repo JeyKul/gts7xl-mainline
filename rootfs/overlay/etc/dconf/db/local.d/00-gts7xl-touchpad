@@ -1,0 +1,3 @@
+# Book cover touchpad a bit faster, same as KDE (/etc/xdg/kcminputrc)
+[org/gnome/desktop/peripherals/touchpad]
+speed=0.4

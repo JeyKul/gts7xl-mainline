@@ -130,7 +130,13 @@ jobs:
           cp modules.tar.gz artifact/modules.tar.gz
           # Galaxy Companion (S Pen remote, keyboard keys) lives in the same pacman repo:
           # take its newest Arch package along, or the database below would drop it
-          gh release download -R JeyKul/galaxy-companion -p 'galaxy-companion-*.pkg.tar.gz' -D module-repo || true
+          # (makepkg writes .zst; module-repo.py reads .gz only, so repack)
+          gh release download -R JeyKul/galaxy-companion -p 'galaxy-companion-*.pkg.tar.*' -D module-repo
+          for f in module-repo/galaxy-companion-*.pkg.tar.zst; do
+            [ -e "$f" ] || continue
+            zstd -dc "$f" | gzip -9 > "${f%.zst}.gz" && rm "$f"
+          done
+          ls module-repo/galaxy-companion-*.pkg.tar.gz
           # linux-gts7xl: the remaining modules plus this boot image; then the repo database
           python3 tools/module-repo.py kernel modroot module-repo artifact/boot.img rootfs/linux-gts7xl.install
           cp module-repo/linux-gts7xl-*.pkg.tar.gz artifact/
