@@ -18,8 +18,9 @@ install=gts7xl-fingerprint.install
 
 build() {
   rm -rf "$srcdir/repo"; mkdir -p "$srcdir/repo"
-  cp -a "$startdir"/../../../fingerprint "$startdir"/../../../gnss "$srcdir/repo/"
-  rm -rf "$srcdir/repo/fingerprint/out"
+  # Not pkg/ itself: srcdir lives in there
+  tar -C "$startdir/../../.." --exclude=fingerprint/pkg --exclude=fingerprint/out -cf - fingerprint gnss |
+    tar -C "$srcdir/repo" -xf -
   make -C "$srcdir/repo/fingerprint" out/libQSEEComAPI.so out/fp-hal out/libgts7xlprop.so out/fplegacy \
     fpspot-wl LINUX_CC=gcc
 }

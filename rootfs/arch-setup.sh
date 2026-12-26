@@ -94,7 +94,10 @@ systemctl enable NetworkManager "$DM" bluetooth systemd-timesyncd \
   gts7xl-firstboot gts7xl-hw gts7xl-bt-addr gts7xl-charge-control gts7xl-charge-log gts7xl-early-log gts7xl-webcam gts7xl-gnss gts7xl-power gts7xl-cover-touch gts7xl-rtc-offset gts7xl-rtc-offset-save.path tuned tuned-ppd \
   $([ -e /etc/systemd/system/gts7xl-sensord-setup.service ] && echo gts7xl-sensord-setup)
 systemctl --global enable gts7xl-audio-sleep
-systemctl enable gts7xl-gadgetd gts7xl-wifi-roam
+systemctl enable gts7xl-wifi-roam
+# USB Gadgets: built into the overlay by the kernel job (installer), not by the image job
+if [ -e /etc/systemd/system/gts7xl-gadgetd.service ]; then systemctl enable gts7xl-gadgetd
+else echo "USB Gadgets not in this overlay"; fi
 systemctl set-default graphical.target
 sed -i 's/^load-module module-suspend-on-idle/#&/' /etc/pulse/default.pa
 sed -i 's/^#\?AutoEnable=.*/AutoEnable=true/' /etc/bluetooth/main.conf
