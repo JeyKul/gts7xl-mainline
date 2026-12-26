@@ -1,0 +1,12 @@
+[Unit]
+Description=Roam to a clearly stronger access point of the same Wi-Fi network
+After=wpa_supplicant.service
+Wants=wpa_supplicant.service
+
+[Service]
+ExecStart=/usr/local/sbin/gts7xl-wifi-roam
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,31 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Move to a clearly stronger access point of the same network.
+# wpa_supplicant sees it in its background scans but skips the roam while the
+# current link's SNR counts as good ("Skip roam - Current BSS has good SNR"),
+# so a tablet stays on a far mesh node at -73 dBm next to one at -50 dBm.
+# Only acts on a weak link (below WEAK dBm) and a gain of at least GAIN dB.
+WEAK=-65
+GAIN=10
+IF=${1:-}
+while :; do
+	sleep 30
+	[ -n "$IF" ] || IF=$(ls /run/wpa_supplicant 2>/dev/null | grep -v '^p2p' | head -1)
+	[ -n "$IF" ] || continue
+	status=$(wpa_cli -i "$IF" status 2>/dev/null) || continue
+	grep -q '^wpa_state=COMPLETED' <<<"$status" || continue
+	cur=$(sed -n 's/^bssid=//p' <<<"$status")
+	ssid=$(sed -n 's/^ssid=//p' <<<"$status")
+	rssi=$(wpa_cli -i "$IF" signal_poll 2>/dev/null | sed -n 's/^AVG_RSSI=//p')
+	[ -n "$rssi" ] && [ "$rssi" -lt "$WEAK" ] || continue
+	# bgscan scans every 30 s below -65 dBm; take the best other BSS of this SSID
+	best=$(wpa_cli -i "$IF" scan_results 2>/dev/null | awk -F'\t' -v s="$ssid" -v c="$cur" \
+		'NR > 1 && $5 == s && $1 != c { if (b == "" || $3 > l) { b = $1; l = $3 } } END { if (b != "") print b, l }')
+	[ -n "$best" ] || continue
+	set -- $best
+	if [ "$2" -ge $((rssi + GAIN)) ]; then
+		echo "roaming $cur ($rssi dBm) -> $1 ($2 dBm)"
+		wpa_cli -i "$IF" roam "$1" >/dev/null
+		sleep 30
+	fi
+done
