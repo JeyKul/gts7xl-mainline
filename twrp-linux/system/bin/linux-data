@@ -33,8 +33,8 @@ mkdir -p $M
 # A 4.19 kernel knows no compression levels (zstd:1) and must not replay the log:
 # read-only there unless asked. Newer kernels mount it like the system does.
 case "$(uname -r)" in
-[0-4].*) O=ro,nologreplay; [ "$1" = rw ] && O=rw,noatime,compress=zstd ;;
-*) O=rw,noatime,compress=zstd:1,discard=async ;;
+[0-4].*) O=ro,nologreplay; [ "$1" = rw ] && O=rw,noatime ;;
+*) O=rw,noatime,discard=async ;;
 esac
 grep -q " $M " /proc/mounts || mount -t btrfs -o $O,subvolid=5 $D $M || exit 1
 # Also at /data on a kernel that can write it, for TWRP's file manager

@@ -53,7 +53,7 @@ fi
 # btrfs is the installer's choice; ext4 and f2fs are what TWRP can format
 if [ -z "$FS" ]; then
 	# btrfs options count for the whole filesystem, and this first mount sets them
-	if mount -t btrfs -o rw,noatime,compress=zstd:1,discard=async $D /mnt/r 2>/dev/null; then FS=btrfs
+	if mount -t btrfs -o rw,noatime,discard=async $D /mnt/r 2>/dev/null; then FS=btrfs
 	elif mount -t ext4 -o rw,noatime $D /mnt/r 2>/dev/null; then FS=ext4
 	elif mount -t f2fs -o rw,noatime $D /mnt/r 2>/dev/null; then FS=f2fs
 	fi
@@ -102,7 +102,7 @@ elif [ "$FS" = btrfs ] && [ -e /mnt/r/@/usr/lib/systemd/systemd ]; then
 	# The system is subvolume @; home, snapshots, logs and packages come from fstab
 	echo "gts7xlwifi: switching to arch on btrfs" > /dev/kmsg
 	mkdir -p /mnt/a
-	mount -t btrfs -o rw,noatime,compress=zstd:1,discard=async,subvol=@ $D /mnt/a
+	mount -t btrfs -o rw,noatime,discard=async,subvol=@ $D /mnt/a
 	umount /mnt/r
 	if [ "$D" = /dev/mapper/userdata ]; then
 		# Opened here without udev, so the system's udev has no record of it, and
