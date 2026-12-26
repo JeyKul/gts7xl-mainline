@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Build the fingerprint HAL's Android root from Samsung's own firmware.
+
+The under-display reader runs Samsung's stock HAL unchanged: fingerprint.default.so,
+libbauthserver, libbauthtzcommon and gatekeeper.mdfpp.so from the stock vendor
+image, the VNDK and bionic from the system image. This copies them, with every
+library they load, into /var/lib/gts7xl-fp/root, adds this port's pieces from the
+gts7xl-fingerprint package (fp-hal, libQSEEComAPI.so for fplegacy, the property
+shim) and starts gts7xl-fplegacy + gts7xl-fpbridge. Nothing is redistributed.
+
+vendor and system come from $GALAXY_COMPANION_STOCK/{vendor,system}.img when
+Galaxy Companion downloaded them, else from super (attach() in gts7xl-firstboot),
+both read-only. --vendor/--system take already extracted trees instead.
+Exit 0: root built; 78: Samsung's HAL is not there (or gts7xl-fingerprint is
+not installed), retrying cannot help; 1: anything else.
+"""
+import argparse, contextlib, glob, importlib.machinery, importlib.util, os, re, shutil
+import struct, subprocess, sys, tempfile, zipfile
+
+FIRSTBOOT = os.environ.get('GTS7XL_FIRSTBOOT', '/usr/local/sbin/gts7xl-firstboot')
+OURS = os.environ.get('GTS7XL_FP_LIB', '/usr/lib/gts7xl-fp')
+ROOT = '/var/lib/gts7xl-fp/root'
+SERVICES = ('gts7xl-fpbridge.service', 'gts7xl-fplegacy.service')
+# What fp-hal dlopen()s; everything else follows from these
+HAL = ('lib64/hw/fingerprint.default.so', 'lib64/hw/gatekeeper.mdfpp.so')
+# Ours replace the stock ones: libQSEEComAPI.so talks to fplegacy
+OWN = {'libQSEEComAPI.so': 'vendor/lib64', 'libgts7xlprop.so': 'system/lib64'}
+LIB_DIRS = ('vendor/lib64', 'vndk', 'system/lib64')     # = the HAL's LD_LIBRARY_PATH
+
+
+class Missing(Exception):
+    """Samsung's fingerprint stack is not in this firmware."""
+
+
+def needed(path):
+    """DT_NEEDED entries of a 64-bit little-endian ELF file."""
+    with open(path, 'rb') as f:
+        d = f.read()
+    if d[:4] != b'\x7fELF' or d[4] != 2:
+        return []
+    phoff, = struct.unpack_from('<Q', d, 32)
+    phentsize, phnum = struct.unpack_from('<HH', d, 54)
+    loads, dyn = [], None
+    for i in range(phnum):
+        p_type, _, p_offset, p_vaddr, _, p_filesz = struct.unpack_from('<IIQQQQ', d, phoff + i * phentsize)
+        if p_type == 1:
+            loads.append((p_vaddr, p_offset, p_filesz))
+        elif p_type == 2:
+            dyn = (p_offset, p_filesz)
+    if not dyn:
+        return []
+    names, strtab = [], None
+    for o in range(dyn[0], dyn[0] + dyn[1], 16):
+        tag, val = struct.unpack_from('<qQ', d, o)
+        if tag == 0:
+            break
+        if tag == 1:
+            names.append(val)
+        elif tag == 5:
+            strtab = next(off + val - va for va, off, sz in loads if va <= val < va + sz)
+    return [d[strtab + n:d.index(b'\0', strtab + n)].decode() for n in names]
+
+
+def mentioned(path):
+    """Library names in an ELF's strings: what it may dlopen() (Samsung's sensor libs)."""
+    with open(path, 'rb') as f:
+        return set(m.decode() for m in re.findall(rb'lib[A-Za-z0-9_@.+-]+\.so(?![A-Za-z0-9_.])', f.read()))
+
+
+def copy(src, dst):
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copyfile(src, dst)
+    shutil.copymode(src, dst)
+
+
+@contextlib.contextmanager
+def image_dir(fb, img):
+    """A filesystem image read-only: loop mount as root, else (tests) extract it."""
+    if os.geteuid() == 0:
+        dev = fb.run('losetup', '--find', '--show', '--read-only', img).strip()
+        try:
+            with fb.Ro(dev, None, 'ro') as m:
+                yield m
+        finally:
+            fb.run('losetup', '--detach', dev)
+    else:
+        with open(img, 'rb') as f:
+            sb = f.read(2048)
+        with tempfile.TemporaryDirectory(prefix='gts7xl-fp-') as t:
+            if sb[1080:1082] == b'\x53\xef':     # ext4
+                os.mkdir(t + '/x')
+                subprocess.run(['debugfs', '-R', 'rdump / ' + t + '/x', img], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                subprocess.run(['fsck.erofs', '--extract=' + t + '/x', '--no-preserve', img],
+                               check=True, stdout=subprocess.DEVNULL)
+            yield t + '/x'
+
+
+@contextlib.contextmanager
+def apex_dir(fb, path):
+    """Contents of an APEX: flattened directory, .apex, or compressed .capex."""
+    if os.path.isdir(path):
+        yield path
+        return
+    with tempfile.TemporaryDirectory(prefix='gts7xl-apex-') as t:
+        apex = path
+        if path.endswith('.capex'):
+            with zipfile.ZipFile(path) as z:
+                z.extract('original_apex', t)
+            apex = t + '/original_apex'
+        with zipfile.ZipFile(apex) as z:
+            z.extract('apex_payload.img', t)
+        with image_dir(fb, t + '/apex_payload.img') as m:
+            yield m
+
+
+def find_apex(system, pattern):
+    """An APEX in system or system_ext, flattened or packed."""
+    for base in ('system/apex', 'system/system_ext/apex', 'system_ext/apex'):
+        for p in sorted(glob.glob(os.path.join(system, base, pattern))):
+            if os.path.isdir(p) or p.endswith(('.apex', '.capex')):
+                return p
+    return None
+
+
+def vndk_version(vendor):
+    for prop in ('build.prop', 'default.prop', 'etc/build.prop'):
+        try:
+            with open(vendor + '/' + prop) as f:
+                for line in f:
+                    if line.startswith('ro.vndk.version='):
+                        return line.split('=', 1)[1].strip()
+        except OSError:
+            pass
+    return None
+
+
+class Root:
+    def __init__(self, root, vendor, system, bionic, vndk):
+        self.root, self.vendor, self.system, self.bionic, self.vndk = root, vendor, system, bionic, vndk
+
+    def present(self, name):
+        return any(os.path.exists(os.path.join(self.root, d, name)) for d in LIB_DIRS)
+
+    def source(self, name):
+        """Where a library comes from, in the HAL's search order. VNDK's libc++
+        stays out: the system's is the one the stack needs."""
+        cands = [(self.vendor + '/lib64/' + name, 'vendor/lib64')]
+        if name != 'libc++.so':
+            cands.append((self.vndk + '/lib64/' + name, 'vndk'))
+        cands += [(self.bionic + '/lib64/bionic/' + name, 'system/lib64'),
+                  (self.bionic + '/lib64/' + name, 'system/lib64'),
+                  (self.system + '/system/lib64/' + name, 'system/lib64')]
+        for src, d in cands:
+            if os.path.isfile(src):
+                return src, os.path.join(self.root, d, name)
+        return None
+
+    def take(self, todo, strict):
+        """Copy the libraries these ELF files need, recursively. Returns the copies."""
+        done = []
+        while todo:
+            for n in needed(todo.pop()):
+                if self.present(n):
+                    continue
+                hit = self.source(n)
+                if not hit:
+                    if strict:
+                        raise RuntimeError('library %s is in neither vendor, VNDK nor system' % n)
+                    raise LookupError(n)
+                copy(*hit)
+                todo.append(hit[1])
+                done.append(hit[1])
+        return done
+
+
+def build(root, vendor, system, fb):
+    if not os.path.isfile(vendor + '/' + HAL[0]):
+        raise Missing('no %s in vendor (super or the stock image has no Samsung vendor)' % HAL[0])
+    runtime = find_apex(system, 'com.android.runtime*')
+    if not runtime:
+        raise Missing('no runtime APEX (bionic) in system')
+    v = vndk_version(vendor)
+    vndk = find_apex(system, 'com.android.vndk.v%s*' % v) if v else None
+    if not vndk:
+        raise Missing('no VNDK %s APEX in system' % v)
+    with apex_dir(fb, runtime) as bionic, apex_dir(fb, vndk) as vndk_root:
+        r = Root(root, vendor, system, bionic, vndk_root)
+        for name, d in OWN.items():
+            copy(OURS + '/' + name, os.path.join(root, d, name))
+        copy(OURS + '/fp-hal', root + '/fp-hal')
+        copy(bionic + '/bin/linker64', root + '/system/bin/linker64')
+        hal = [root + '/vendor/' + h for h in HAL]
+        for h in HAL:
+            copy(vendor + '/' + h, root + '/vendor/' + h)
+        copied = r.take(hal + [root + '/fp-hal'] + [os.path.join(root, d, n) for n, d in OWN.items()], True)
+        # Libraries the stack names without linking them (dlopen): only Samsung's own,
+        # from vendor, and only if all they need is there
+        seen, queue = set(), [p for p in hal + copied if p.startswith(root + '/vendor/')]
+        while queue:
+            for n in mentioned(queue.pop()) - seen:
+                seen.add(n)
+                src = vendor + '/lib64/' + n
+                if r.present(n) or not os.path.isfile(src):
+                    continue
+                dst = root + '/vendor/lib64/' + n
+                copy(src, dst)
+                try:
+                    more = r.take([dst], False)
+                except LookupError as e:
+                    print('skipping %s: needs %s' % (n, e))
+                    os.remove(dst)
+                    continue
+                queue += [dst] + [p for p in more if p.startswith(root + '/vendor/')]
+        copy(vendor + '/build.prop', root + '/vendor/build.prop')
+    for d in ('dev', 'proc', 'sys', 'efs', 'tmp', 'vendor/firmware_mnt', 'data/vendor/biometrics',
+              'data/vendor/gatekeeper', 'run/gts7xl-fp'):
+        os.makedirs(root + '/' + d, exist_ok=True)
+
+
+def load_firstboot():
+    loader = importlib.machinery.SourceFileLoader('gts7xl_firstboot', FIRSTBOOT)
+    spec = importlib.util.spec_from_loader('gts7xl_firstboot', loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class Partition:
+    """vendor or system (stock image or super) on a read-only loop device, mounted read-only."""
+    def __init__(self, fb, name):
+        self.fb, self.name = fb, name
+
+    def __enter__(self):
+        try:
+            self.dev = self.fb.attach(self.name)
+        except Exception as e:
+            raise Missing('no %s partition: %s' % (self.name, e))
+        try:
+            self.mount = self.fb.Ro(self.dev, None, 'ro')
+            return self.mount.__enter__()
+        except Exception:
+            self.fb.run('losetup', '--detach', self.dev)
+            raise
+
+    def __exit__(self, *x):
+        try:
+            self.mount.__exit__(*x)
+        finally:
+            self.fb.run('losetup', '--detach', self.dev)
+
+
+def systemctl(*a):
+    return subprocess.run(['systemctl'] + list(a), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True).stdout.strip()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--root', default=ROOT)
+    ap.add_argument('--vendor', help='extracted vendor tree instead of the image/super')
+    ap.add_argument('--system', help='extracted system tree instead of the image/super')
+    ap.add_argument('--if-missing', action='store_true', help='do nothing if the root is already built')
+    ap.add_argument('--force', action='store_true', help='rebuild even while the fingerprint services run')
+    ap.add_argument('--no-start', action='store_true', help='do not start the services afterwards')
+    a = ap.parse_args()
+    if a.if_missing and os.path.exists(a.root + '/fp-hal'):
+        return 0
+    if not os.path.isfile(OURS + '/fp-hal'):
+        print('FAILED: %s/fp-hal missing: install gts7xl-fingerprint' % OURS)
+        return 78
+    live = a.root == ROOT and os.geteuid() == 0 and systemctl('is-system-running') not in ('', 'offline')
+    running = live and systemctl('is-active', SERVICES[1]) == 'active'
+    if running and not a.force:
+        print('FAILED: %s is running; --force stops it (a TA already loaded this boot then needs a reboot)'
+              % SERVICES[1])
+        return 1
+    if running:
+        subprocess.run(['systemctl', 'stop'] + list(SERVICES))
+    # The service binds /dev, /proc, /sys and the templates in there: never delete through them
+    with open('/proc/self/mounts') as f:
+        busy = [l.split()[1] for l in f if l.split()[1].startswith(a.root + '/')]
+    if busy:
+        print('FAILED: still mounted: %s (stop %s first)' % (' '.join(busy), SERVICES[1]))
+        return 1
+    os.makedirs(os.path.dirname(a.root), mode=0o700, exist_ok=True)
+    tmp = a.root + '.new'
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        fb = load_firstboot() if not (a.vendor and a.system) or os.geteuid() == 0 else None
+        if a.vendor and a.system:
+            build(tmp, a.vendor, a.system, fb)
+        else:
+            with Partition(fb, 'vendor') as vendor, Partition(fb, 'system') as system:
+                build(tmp, vendor, system, fb)
+    except Exception as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        print('FAILED: %s' % e)
+        return 78 if isinstance(e, (Missing, FileNotFoundError)) else 1
+    shutil.rmtree(a.root, ignore_errors=True)
+    os.rename(tmp, a.root)
+    n = sum(len(f) for _, _, f in os.walk(a.root))
+    print('fingerprint root: %d files in %s' % (n, a.root))
+    if live and not a.no_start:
+        systemctl('reset-failed', *SERVICES)
+        subprocess.run(['systemctl', 'enable', '--now'] + list(SERVICES))
+        systemctl('try-restart', 'fprintd.service')
+        if running:
+            print('note: reboot before enrolling (the TA was loaded by the previous session)')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

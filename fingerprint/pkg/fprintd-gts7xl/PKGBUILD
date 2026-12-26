@@ -1,0 +1,33 @@
+# Arch's fprintd (extra/fprintd, heftig) plus VerifyFingerMatched with the
+# matched finger's name (Galaxy Companion's "Test" needs it).
+# Built by .github/workflows/fingerprint.yml in an Arch Linux ARM chroot.
+pkgname=fprintd-gts7xl
+_name=fprintd
+pkgver=1.94.5
+pkgrel=1
+pkgdesc="D-Bus service to access fingerprint readers, with the matched-finger signal"
+url="https://github.com/JeyKul/gts7xl-mainline"
+arch=(aarch64)
+license=(GPL-2.0-or-later)
+depends=(dbus glib2 glibc libgcc libfprint-gts7xl pam polkit systemd systemd-libs)
+makedepends=(git glib2-devel meson python-dbus python-packaging)
+provides=("fprintd=$pkgver")
+conflicts=(fprintd)
+replaces=(fprintd)
+source=("git+https://gitlab.freedesktop.org/libfprint/fprintd.git#tag=v$pkgver")
+b2sums=('SKIP')
+
+prepare() {
+  cd $_name
+  git apply "$startdir"/../../fprintd/0001-*.patch
+}
+
+build() {
+  arch-meson $_name build -D gtk_doc=false -D man=false -D pam_modules_dir=/usr/lib/security
+  meson compile -C build
+}
+
+package() {
+  depends+=(libfprint-2.so)
+  meson install -C build --destdir "$pkgdir"
+}

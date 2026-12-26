@@ -1,0 +1,33 @@
+# Arch's libfprint (extra/libfprint, heftig) plus the gts7xl driver: the
+# Galaxy Tab S7+'s under-display reader through gts7xl-fpbridge.
+# Built by .github/workflows/fingerprint.yml in an Arch Linux ARM chroot.
+pkgname=libfprint-gts7xl
+_name=libfprint
+pkgver=1.94.100
+pkgrel=1
+pkgdesc="Library for fingerprint readers, with the Galaxy Tab S7+ (gts7xl) driver"
+url="https://github.com/JeyKul/gts7xl-mainline"
+arch=(aarch64)
+license=(LGPL-2.1-or-later)
+depends=(libgcc glib2 glibc libgudev libgusb openssl pixman)
+makedepends=(git glib2-devel gobject-introspection meson systemd)
+provides=("libfprint=$pkgver" libfprint-2.so)
+conflicts=(libfprint)
+replaces=(libfprint)
+source=("git+https://gitlab.freedesktop.org/libfprint/libfprint.git#tag=v$pkgver")
+b2sums=('SKIP')
+
+prepare() {
+  cd $_name
+  git apply "$startdir"/../../libfprint/0001-*.patch
+}
+
+build() {
+  # Every driver as in Arch's package, gts7xl (virtual, optional) included
+  arch-meson $_name build -D drivers=all -D installed-tests=false -D doc=false
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+}

@@ -1,0 +1,29 @@
+# The Galaxy Tab S7+ fingerprint stack around Samsung's HAL: fplegacy (TA
+# service on /dev/gts7xl-qsee), gts7xl-fpbridge (HAL session for libfprint's
+# gts7xl driver), the bionic helpers for the HAL's root, the sensor-spot
+# overlays (KDE: gts7xl-fpspot-wl, GNOME: fpspot@gts7xl) and the units.
+# Samsung's HAL itself is not in here: gts7xl-fp-extract (rootfs overlay)
+# builds its root from the tablet's own firmware.
+# Built by .github/workflows/fingerprint.yml in an Arch Linux ARM chroot.
+pkgname=gts7xl-fingerprint
+pkgver=1.0.${GTS7XL_BUILD:-0}
+pkgrel=1
+pkgdesc="Galaxy Tab S7+ under-display fingerprint reader: TA service, fprintd bridge, sensor overlay"
+url="https://github.com/JeyKul/gts7xl-mainline"
+arch=(aarch64)
+license=(MIT)
+depends=(python wayland fprintd-gts7xl libfprint-gts7xl util-linux kmod)
+makedepends=(clang lld make gcc wayland-protocols)
+install=gts7xl-fingerprint.install
+
+build() {
+  rm -rf "$srcdir/repo"; mkdir -p "$srcdir/repo"
+  cp -a "$startdir"/../../../fingerprint "$startdir"/../../../gnss "$srcdir/repo/"
+  rm -rf "$srcdir/repo/fingerprint/out"
+  make -C "$srcdir/repo/fingerprint" out/libQSEEComAPI.so out/fp-hal out/libgts7xlprop.so out/fplegacy \
+    fpspot-wl LINUX_CC=gcc
+}
+
+package() {
+  make -C "$srcdir/repo/fingerprint" install DESTDIR="$pkgdir" LINUX_CC=gcc
+}

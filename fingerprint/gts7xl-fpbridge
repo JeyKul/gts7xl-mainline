@@ -18,7 +18,7 @@ request 22, 1. The libfprint driver "gts7xl" talks to this daemon:
 """
 import fcntl, os, secrets, select, signal, socket, struct, subprocess, sys, threading, time
 
-ROOT = '/home/jey/fp/root'
+ROOT = os.environ.get('GTS7XL_FP_ROOT', '/var/lib/gts7xl-fp/root')   # built by gts7xl-fp-extract
 SOCK = '/run/gts7xl-fp/bridge.sock'
 EVENTS = '/run/gts7xl-fp/events.sock'   # read-only broadcast for the sensor-spot overlay
 STATE = '/var/lib/gts7xl-fp'

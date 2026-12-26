@@ -1,0 +1,55 @@
+name: Build fingerprint packages
+
+# libfprint-gts7xl, fprintd-gts7xl and gts7xl-fingerprint for the [gts7xl]
+# pacman repo. Only needed when fingerprint/ changes; "Build kernel" keeps
+# them in the repo database. Started by hand: gh workflow run fingerprint.yml
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  packages:
+    # makepkg in an arm64 Arch Linux ARM chroot through the host's qemu-user-static binfmt
+    runs-on: [self-hosted, gts7xl]
+    container:
+      image: ubuntu:24.04
+      options: --privileged -v /home/jey/ci-cache:/cache
+    timeout-minutes: 240
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          rm -f /etc/apt/apt.conf.d/docker-clean
+          mkdir -p /cache/apt/partial
+          echo 'Dir::Cache::archives "/cache/apt";' > /etc/apt/apt.conf.d/90cache
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y libarchive-tools curl gh python3 ca-certificates
+
+      - name: Build the packages
+        run: |
+          T=/cache/alarm/ArchLinuxARM-aarch64-latest.tar.gz
+          mkdir -p /cache/alarm
+          if [ -f "$T" ]; then curl -fsSL -z "$T" -o "$T.new" http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+          else curl -fsSL -o "$T.new" http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz; fi
+          [ -s "$T.new" ] && mv "$T.new" "$T"; rm -f "$T.new"
+          PKG_CACHE=/cache/pacman GTS7XL_BUILD=${{ github.run_number }} fingerprint/pkg/build.sh "$T" "$PWD/fp-pkgs"
+
+      - name: Publish to the module repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p db
+          gh release download modules -p gts7xl.db -D db
+          python3 tools/module-repo.py add db/gts7xl.db fp-pkgs/*.pkg.tar.gz
+          gh release upload modules fp-pkgs/*.pkg.tar.gz db/gts7xl.db --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fingerprint-packages
+          path: fp-pkgs
+          retention-days: 90

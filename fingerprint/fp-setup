@@ -1,0 +1,66 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# fp-setup start|stop: mounts and modules for the fingerprint HAL's Android root
+# (built by gts7xl-fp-extract), run around gts7xl-fplegacy.service.
+#   apnhlos (the TAs) read-only at vendor/firmware_mnt, sec_efs (sensor
+#   calibration) read-only at efs, the templates from /var/lib/gts7xl-fp,
+#   /dev and /proc, and a small /sys with what Samsung's stack reads.
+set -u
+R=${GTS7XL_FP_ROOT:-/var/lib/gts7xl-fp/root}
+STATE=/var/lib/gts7xl-fp
+PL=/dev/disk/by-partlabel
+
+stop() {
+	# Deepest first. The /dev and /proc trees are rslave copies: unmounting
+	# them never propagates back to the host
+	for m in $(awk -v r="$R/" 'index($2, r) == 1 { print $2 }' /proc/self/mounts | sort -r); do
+		umount "$m" 2>/dev/null || umount -l "$m"
+	done
+}
+
+case "${1:-start}" in
+stop) stop; exit 0 ;;
+start) ;;
+*) echo "usage: $0 start|stop" >&2; exit 2 ;;
+esac
+
+[ -x "$R/fp-hal" ] || { echo "fp-setup: no HAL root in $R (run gts7xl-fp-extract)" >&2; exit 1; }
+set -e
+mkdir -p "$STATE/biometrics" /run/gts7xl-fp
+chmod 700 "$STATE"
+mountpoint -q "$R/vendor/firmware_mnt" || mount -o ro "$(readlink -f $PL/apnhlos)" "$R/vendor/firmware_mnt"
+mountpoint -q "$R/efs" || mount -t ext4 -o ro,noload "$(readlink -f $PL/sec_efs)" "$R/efs"
+for d in dev proc; do
+	mountpoint -q "$R/$d" || { mount --rbind "/$d" "$R/$d" && mount --make-rslave "$R/$d"; }
+done
+mountpoint -q "$R/data/vendor/biometrics" || mount --bind "$STATE/biometrics" "$R/data/vendor/biometrics"
+mountpoint -q "$R/run/gts7xl-fp" || mount --bind /run/gts7xl-fp "$R/run/gts7xl-fp"
+
+# The legacy QSEECOM path (region=1, see modprobe.d) and the sensor. The
+# sensor driver's probe at boot races the QUP clocks: reload it once per
+# boot, before any TA is loaded (never power-cycle the sensor under a loaded
+# TA: every later session fails with 1003 until a reboot)
+lsmod | grep -q '^gts7xl_qsee' || modprobe gts7xl-qsee region=1
+if [ ! -e /run/gts7xl-fp/sensor-reloaded ]; then
+	modprobe -r samsung-gw9558-tz 2>/dev/null || true
+	modprobe samsung-gw9558-tz
+	: > /run/gts7xl-fp/sensor-reloaded
+fi
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /sys/class/fingerprint/fingerprint ] && break; sleep 0.5; done
+
+# Never an rbind of the real /sys: detaching such a copy unmounted the host's
+# /sys/fs/cgroup through mount propagation, and systemd could start nothing
+mountpoint -q "$R/sys" || mount -t tmpfs -o mode=755 fpsys "$R/sys"
+mkdir -p "$R/sys/class/fingerprint/fingerprint" "$R/sys/class/power_supply/battery" \
+	"$R/sys/class/lcd/panel" "$R/sys/power" "$R/sys/devices"
+mountpoint -q "$R/sys/class/fingerprint/fingerprint" ||
+	mount --bind "$(readlink -f /sys/class/fingerprint/fingerprint)" "$R/sys/class/fingerprint/fingerprint"
+bat=$(readlink -f /sys/class/power_supply/max170xx_battery 2>/dev/null || true)
+[ -n "$bat" ] && ! mountpoint -q "$R/sys/class/power_supply/battery" &&
+	mount --bind "$bat" "$R/sys/class/power_supply/battery"
+mount --make-rslave "$R/sys"
+# The panel identity in stock's sysfs format, from the bootloader's lcd_id
+id=$(tr '\0' ' ' < /proc/device-tree/chosen/bootargs | grep -o 'lcd_id=0x[0-9A-Fa-f]*' | cut -d= -f2 || true)
+id=${id:-0x80141A}
+printf 'SDC_%06x\n' $((id)) > "$R/sys/class/lcd/panel/lcd_type"
+printf '%02x %02x %02x\n' $(( (id >> 16) & 255 )) $(( (id >> 8) & 255 )) $(( id & 255 )) > "$R/sys/class/lcd/panel/window_type"

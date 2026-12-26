@@ -40,6 +40,11 @@ pacman -Syu --noconfirm --needed --overwrite '/etc/dconf/*' $BASE $PKGS
 # S Pen remote and actions, keyboard cover keys, haptics: Galaxy Companion
 # (github.com/agcarbajo/galaxy-companion), packaged in the [gts7xl] repo
 pacman -S --noconfirm --needed galaxy-companion || echo "galaxy-companion is not in the [gts7xl] repo"
+# Under-display fingerprint reader: fprintd + libfprint with the gts7xl driver, the
+# TA service and bridge (fingerprint/ in the project). Samsung's HAL comes later
+# from the tablet's own firmware (gts7xl-fp-extract, run by gts7xl-stock-blobs)
+pacman -S --noconfirm --needed libfprint-gts7xl fprintd-gts7xl gts7xl-fingerprint ||
+	echo "the fingerprint packages are not in the [gts7xl] repo"
 
 # Sensor DSP client, see sensord/ in the project. gcc only for the build.
 if [ -d /tmp/gts7xl-sensord-src ]; then

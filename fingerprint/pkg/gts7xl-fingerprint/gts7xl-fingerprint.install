@@ -1,0 +1,13 @@
+post_install() {
+  # Skipped (ConditionPathExists) until gts7xl-fp-extract built the HAL's root
+  systemctl enable gts7xl-fplegacy.service gts7xl-fpbridge.service 2>/dev/null || true
+  [ -e /var/lib/gts7xl-fp/root/fp-hal ] || echo "Fingerprint: run gts7xl-fp-extract (needs Samsung's stock vendor/system)"
+}
+
+post_upgrade() {
+  systemctl daemon-reload 2>/dev/null || true
+}
+
+pre_remove() {
+  systemctl disable --now gts7xl-fpbridge.service gts7xl-fplegacy.service 2>/dev/null || true
+}

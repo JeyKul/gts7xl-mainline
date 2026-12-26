@@ -1,11 +1,15 @@
 [Unit]
 Description=Galaxy Tab S7+ fingerprint TA service (legacy QSEECOM)
+# The HAL's Android root, built from Samsung's firmware by gts7xl-fp-extract
+ConditionPathExists=/var/lib/gts7xl-fp/root/fp-hal
 After=local-fs.target systemd-modules-load.service
 
 [Service]
-ExecStartPre=/usr/local/lib/gts7xl-fp/fp-setup
-ExecStart=/home/jey/fp/fplegacy /run/gts7xl-fp/qseecom.sock /home/jey/fp/root/vendor/firmware_mnt/image
+ExecStartPre=/usr/lib/gts7xl-fp/fp-setup start
+ExecStart=/usr/lib/gts7xl-fp/fplegacy /run/gts7xl-fp/qseecom.sock /var/lib/gts7xl-fp/root/vendor/firmware_mnt/image
+ExecStopPost=/usr/lib/gts7xl-fp/fp-setup stop
 Restart=on-failure
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target

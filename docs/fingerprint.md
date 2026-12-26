@@ -1,27 +1,36 @@
 # Fingerprint reader
 
-Status: not working on Linux yet. This page records what the working Android
-stack does, so the port can start from facts instead of guesses.
+Status: works through fprintd (2026-12-25), shipped since 2026-12-26: kernel
+patches 0114-0117, pacman packages `libfprint-gts7xl`, `fprintd-gts7xl` and
+`gts7xl-fingerprint` in the [gts7xl] repo, installed by the installer.
 
-## Linux progress (2026-12)
+## How it fits together
 
-Approach: Samsung's own stack unchanged (stock `fingerprint.default.so`,
-`libbauthserver`, `libbauthtzcommon`) in a bionic chroot built from the
-tablet's partitions; only `libQSEEComAPI.so` is replaced. Code in
-`fingerprint/`, kernel side in `linux-patches/wip/fingerprint-wip.patch`.
+Samsung's own stack unchanged (stock `fingerprint.default.so`,
+`libbauthserver`, `libbauthtzcommon`, `gatekeeper.mdfpp.so`) in a small
+Android root; only `libQSEEComAPI.so` is replaced. Code in `fingerprint/`.
 
-- Kernel `samsung-gw9558-tz`: `/dev/goodix_fp` with Samsung's ioctls (power
-  gpio117, reset gpio127, SE7 clock, QUP wrapper 0 core clocks, QUP
-  interconnects, CX) and `/sys/class/fingerprint/fingerprint/*`. Works.
-- The TA is `securefp` (Goodix optical engine; calibration in `sec_efs`
-  `biometrics/meta`, OTP data in RPMB). QTEE (mainline QCOMTEE, AppLoader
-  UID 122) loads it, but takes only ~4 KB per call inline; the HAL's commands
-  are 2 MB requests with 2 MB responses and the TA checks their size.
-- The legacy QSEECOM path Android uses (physical buffers, no size limit) is
-  added to `qcom_scm` (app start/shutdown, services image, listeners, region
-  notify, log buffer) with `/dev/gts7xl-qsee`. cmnlib/cmnlib64 and several
-  apps load; `fingerpr` reaches the RPMB listener; `securefp` and `esecomm`
-  are refused with -47. The cause is not yet found: see NOTES.md.
+- Kernel (0114-0117): `qcom_scm` legacy QSEECOM calls (app load by physical
+  address, send, listeners, log buffer, region notify), `/dev/gts7xl-qsee`
+  (`gts7xl-qsee`, `region=1`: the DT `gts7xl,qsee-region` at 0xe0000000,
+  40 MB, bridged once; TZ takes the 18 MB `securefp` image and its 2 MB
+  commands only from there), `/dev/goodix_fp` (`samsung-gw9558-tz`: power
+  gpio117, reset gpio127, SE7 clock, QUP wrapper 0 clocks, interconnects, CX).
+- `gts7xl-fp-extract` (rootfs overlay) builds `/var/lib/gts7xl-fp/root` from
+  the stock vendor/system images (Galaxy Companion's download, else super):
+  the HAL and what it loads, VNDK, bionic. Run by `gts7xl-stock-blobs`. Exits
+  78 when Samsung's HAL is not there.
+- `gts7xl-fplegacy.service`: `fp-setup` mounts apnhlos (TAs), sec_efs
+  (calibration, read-only), the templates in `/var/lib/gts7xl-fp/biometrics`
+  and a small `/sys` into the root; `fplegacy` serves the HAL's QSEECom
+  calls on `/dev/gts7xl-qsee` and holds the sensor power.
+- `gts7xl-fpbridge.service`: one HAL session (`fp-hal`), lights the sensor
+  (HBM + request 22) while a finger is on it, socket for libfprint's `gts7xl`
+  driver (`FP_GTS7XL_BRIDGE`, fprintd drop-in).
+- Overlays that draw the sensor spot: `gts7xl-fpspot-wl` (KDE, also the lock
+  screen) and the GNOME Shell extension `fpspot@gts7xl`.
+- PAM: sudo and polkit-1 try `pam_fprintd` first (`-auth`, harmless without
+  fprintd); KDE's lock screen uses `kde-fingerprint`.
 
 ## Hardware
 

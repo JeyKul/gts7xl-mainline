@@ -3,6 +3,7 @@
 
 Usage: module-repo.py modules <modules_install root> <output dir>
        module-repo.py kernel <modules_install root> <output dir> <boot.img> <install hook>
+       module-repo.py add <dir>/gts7xl.db <package.pkg.tar.gz>...
 Needs only Python, so it also runs on the CI machine, which has no pacman.
 """
 import gzip
@@ -120,39 +121,74 @@ def build_kernel(root, out, boot_img, hook):
                     "Linux for the Galaxy Tab S7+ (SM-T970): kernel, modules and boot image", files, install)
 
 
+def pkginfo(path):
+    with tarfile.open(path) as t:
+        info = {}
+        for line in t.extractfile(".PKGINFO").read().decode().splitlines():
+            k, _, v = line.partition(" = ")
+            info.setdefault(k, []).append(v)
+    return info
+
+
+def desc(fn, path, info):
+    """The repo database entry of one package"""
+    name, ver = info["pkgname"][0], info["pkgver"][0]
+    with open(path, "rb") as f:
+        blob = f.read()
+    d = (f"%FILENAME%\n{fn}\n\n%NAME%\n{name}\n\n%BASE%\n{info.get('pkgbase', [name])[0]}\n\n"
+         f"%VERSION%\n{ver}\n\n%DESC%\n{info['pkgdesc'][0]}\n\n%CSIZE%\n{len(blob)}\n\n"
+         f"%ISIZE%\n{info['size'][0]}\n\n%SHA256SUM%\n{hashlib.sha256(blob).hexdigest()}\n\n"
+         f"%URL%\n{info.get('url', [URL])[0]}\n\n%ARCH%\n{info.get('arch', [ARCH])[0]}\n\n"
+         f"%BUILDDATE%\n{info['builddate'][0]}\n\n"
+         f"%PACKAGER%\n{info.get('packager', [PACKAGER])[0]}\n\n")
+    # makepkg's packages (libfprint-gts7xl, ...) stand in for Arch's: pacman must see that
+    for key, field in (("depend", "DEPENDS"), ("optdepend", "OPTDEPENDS"), ("provides", "PROVIDES"),
+                       ("conflict", "CONFLICTS"), ("replaces", "REPLACES")):
+        if info.get(key):
+            d += f"%{field}%\n" + "\n".join(info[key]) + "\n\n"
+    return f"{name}-{ver}", d.encode()
+
+
+def write_entries(out, entries):
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as db:
+        for key, d in sorted(entries.items()):
+            add_dir(db, f"{key}/")
+            add(db, f"{key}/desc", d)
+            print("in db", key)
+    with open(os.path.join(out, REPO + ".db"), "wb") as f:
+        f.write(gzip.compress(raw.getvalue()))
+
+
 def write_db(out):
     """Repo database from every package in out (old versions stay downloadable, newest wins)"""
     newest = {}
     for fn in sorted(os.listdir(out)):
         if not fn.endswith(".pkg.tar.gz"):
             continue
-        with tarfile.open(os.path.join(out, fn)) as t:
-            info = {}
-            for line in t.extractfile(".PKGINFO").read().decode().splitlines():
-                k, _, v = line.partition(" = ")
-                info.setdefault(k, []).append(v)
+        info = pkginfo(os.path.join(out, fn))
         name, ver = info["pkgname"][0], info["pkgver"][0]
         old = newest.get(name)
         if old is None or vercmp(ver, old[1]) > 0:
             newest[name] = (fn, ver, info)
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w") as db:
-        for name, (fn, ver, info) in sorted(newest.items()):
-            with open(os.path.join(out, fn), "rb") as f:
-                blob = f.read()
-            d = (f"%FILENAME%\n{fn}\n\n%NAME%\n{name}\n\n%BASE%\n{name}\n\n%VERSION%\n{ver}\n\n"
-                 f"%DESC%\n{info['pkgdesc'][0]}\n\n%CSIZE%\n{len(blob)}\n\n%ISIZE%\n{info['size'][0]}\n\n"
-                 f"%SHA256SUM%\n{hashlib.sha256(blob).hexdigest()}\n\n"
-                 f"%URL%\n{info.get('url', [URL])[0]}\n\n%ARCH%\n{info.get('arch', [ARCH])[0]}\n\n"
-                 f"%BUILDDATE%\n{info['builddate'][0]}\n\n"
-                 f"%PACKAGER%\n{info.get('packager', [PACKAGER])[0]}\n\n")
-            if info.get("depend"):
-                d += "%DEPENDS%\n" + "\n".join(info["depend"]) + "\n\n"
-            add_dir(db, f"{name}-{ver}/")
-            add(db, f"{name}-{ver}/desc", d.encode())
-            print("in db", name, ver)
-    with open(os.path.join(out, REPO + ".db"), "wb") as f:
-        f.write(gzip.compress(raw.getvalue()))
+    write_entries(out, dict(desc(fn, os.path.join(out, fn), info) for fn, _, info in newest.values()))
+
+
+def add_to_db(db_path, pkgs):
+    """Put these packages into an existing database, replacing other versions of them"""
+    entries = {}
+    with tarfile.open(db_path) as db:
+        for m in db.getmembers():
+            if m.isfile() and m.name.endswith("/desc"):
+                entries[m.name[:-5]] = db.extractfile(m).read()
+    for p in pkgs:
+        info = pkginfo(p)
+        name = info["pkgname"][0]
+        for key in [k for k in entries if k.rsplit("-", 2)[0] == name]:
+            del entries[key]
+        key, d = desc(os.path.basename(p), p, info)
+        entries[key] = d
+    write_entries(os.path.dirname(os.path.abspath(db_path)), entries)
 
 
 def vercmp(a, b):
@@ -173,7 +209,11 @@ def kernel_of(root):
 
 def main():
     """modules <modroot> <out>: move optional modules into packages
-    kernel <modroot> <out> <boot.img> <hook>: package linux-gts7xl, then write the db"""
+    kernel <modroot> <out> <boot.img> <hook>: package linux-gts7xl, then write the db
+    add <gts7xl.db> <pkg.tar.gz>...: put packages built elsewhere into an existing db"""
+    if sys.argv[1:2] == ["add"] and len(sys.argv) > 3:
+        add_to_db(sys.argv[2], sys.argv[3:])
+        return
     mode, root, out = sys.argv[1:4]
     os.makedirs(out, exist_ok=True)
     if mode == "modules":

@@ -137,6 +137,9 @@ jobs:
             zstd -dc "$f" | gzip -9 > "${f%.zst}.gz" && rm "$f"
           done
           ls module-repo/galaxy-companion-*.pkg.tar.gz
+          # The fingerprint packages (workflow "Build fingerprint packages") stay in the database too
+          gh release download modules -p 'libfprint-gts7xl-*' -p 'fprintd-gts7xl-*' -p 'gts7xl-fingerprint-*' \
+            -D module-repo || echo "no fingerprint packages in the modules release yet"
           # linux-gts7xl: the remaining modules plus this boot image; then the repo database
           python3 tools/module-repo.py kernel modroot module-repo artifact/boot.img rootfs/linux-gts7xl.install
           cp module-repo/linux-gts7xl-*.pkg.tar.gz artifact/

@@ -12,7 +12,7 @@ PIN = os.environ.get('FP_PIN', '1234')
 MODE = os.environ.get('FP_MODE', 'enroll')   # enroll | auth
 HAL = ['sudo', '-n', 'env', 'LD_PRELOAD=libgts7xlprop.so',
        'LD_LIBRARY_PATH=/vendor/lib64:/vndk:/system/lib64',
-       'chroot', '/home/jey/fp/root', '/fp-hal']
+       'chroot', '/var/lib/gts7xl-fp/root', '/fp-hal']
 BL = '/sys/class/backlight/ae94000.dsi.0/brightness'
 MM = 2800 / 267.0          # panel pixels per mm (12.4" diagonal, 2800x1752)
 SPOT_Y_MM, SPOT_D_MM = 13.3, 9.1   # sensor centre above the bottom edge, diameter
