@@ -5,6 +5,10 @@
 # current link's SNR counts as good ("Skip roam - Current BSS has good SNR"),
 # so a tablet stays on a far mesh node at -73 dBm next to one at -50 dBm.
 # Only acts on a weak link (below WEAK dBm) and a gain of at least GAIN dB.
+#
+# Also sets the regulatory country from the connected access point's beacon
+# (country element) unless /etc/conf.d/wireless-regdom names one: the Wi-Fi
+# firmware otherwise stays on its US default.
 WEAK=-65
 GAIN=10
 IF=${1:-}
@@ -15,6 +19,14 @@ while :; do
 	status=$(wpa_cli -i "$IF" status 2>/dev/null) || continue
 	grep -q '^wpa_state=COMPLETED' <<<"$status" || continue
 	cur=$(sed -n 's/^bssid=//p' <<<"$status")
+	if ! grep -q '^WIRELESS_REGDOM=' /etc/conf.d/wireless-regdom 2>/dev/null; then
+		cc=$(iw dev "$IF" scan dump 2>/dev/null | awk -v b="$cur" \
+			'/^BSS / { m = index($2, b) == 1 } m && /Country:/ { print $2; exit }')
+		if [[ "$cc" =~ ^[A-Z][A-Z]$ ]] && [ "$cc" != "$(iw reg get | sed -n 's/^country \([A-Z0-9]*\):.*/\1/p' | head -1)" ]; then
+			echo "regulatory country $cc (from $cur)"
+			iw reg set "$cc"
+		fi
+	fi
 	ssid=$(sed -n 's/^ssid=//p' <<<"$status")
 	rssi=$(wpa_cli -i "$IF" signal_poll 2>/dev/null | sed -n 's/^AVG_RSSI=//p')
 	[ -n "$rssi" ] && [ "$rssi" -lt "$WEAK" ] || continue

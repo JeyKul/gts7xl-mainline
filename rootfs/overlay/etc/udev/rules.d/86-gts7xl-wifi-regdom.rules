@@ -1,0 +1,4 @@
+# ath11k's wiphy is self-managed and registers after cfg80211 loaded (when
+# wireless-regdb's rule set the country): send the country again so it
+# reaches the Wi-Fi firmware, whose own default is US.
+ACTION=="add", SUBSYSTEM=="ieee80211", RUN+="/usr/bin/set-wireless-regdom"
