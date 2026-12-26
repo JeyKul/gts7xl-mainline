@@ -59,7 +59,9 @@ else
 	T=/target-top
 	mkdir -p $T
 	# Options count for the whole filesystem and the first mount sets them
-	O=rw,noatime,compress=zstd:1,discard=async
+	# No compress=: writes into preallocated (fallocate) extents with zstd
+	# compression hard-freeze the tablet on 7.4 (Firefox preallocates downloads)
+	O=rw,noatime,discard=async
 	mount -t btrfs -o $O "$D" $T
 	for s in @ @home @snapshots @log @pkg; do btrfs -q subvolume create $T/$s; done
 	mount -t btrfs -o $O,subvol=@ "$D" $A
