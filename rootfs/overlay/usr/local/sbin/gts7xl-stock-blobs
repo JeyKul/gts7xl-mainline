@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Run by Galaxy Companion after it downloaded Samsung's stock firmware
+# ($GALAXY_COMPANION_STOCK/vendor.img and system.img): rebuild what this port
+# takes from Samsung's Android binaries, now from those images. Each step reads
+# the stock images first and super otherwise (attach() in gts7xl-firstboot).
+set -u
+export GALAXY_COMPANION_STOCK="${GALAXY_COMPANION_STOCK:-/var/lib/galaxy-companion/stock}"
+rc=0
+
+# GPS: Broadcom gpsd + Samsung's HAL in a small Android root
+systemctl stop gts7xl-gnss.service 2>/dev/null
+rm -f /var/lib/gts7xl-gnss.unavailable
+if /usr/local/sbin/gts7xl-gnss-extract; then
+	systemctl reset-failed gts7xl-gnss.service 2>/dev/null
+	systemctl enable --now gts7xl-gnss.service || rc=1
+else
+	echo "GPS: could not build the GNSS root" >&2
+	rc=1
+fi
+
+# Fingerprint: Samsung's HAL, when the fingerprint stack is installed
+if [ -x /usr/local/sbin/gts7xl-fp-extract ]; then
+	/usr/local/sbin/gts7xl-fp-extract || { echo "Fingerprint: could not build the HAL root" >&2; rc=1; }
+fi
+exit $rc

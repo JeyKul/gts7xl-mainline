@@ -10,6 +10,8 @@ DEST=os.environ.get('GTS7XL_DEST','/usr/lib/firmware')
 ETC=os.environ.get('GTS7XL_ETC','/etc/gts7xl')
 NMCONF=os.environ.get('GTS7XL_NMCONF','/etc/NetworkManager/conf.d')
 PL='/dev/disk/by-partlabel/'
+# Samsung's stock images, downloaded by Galaxy Companion when super holds another Android
+STOCK=os.environ.get('GALAXY_COMPANION_STOCK','/var/lib/galaxy-companion/stock')
 AMPS={'0040':'_r','0041':'','0042':'_br','0043':'_b'}
 PARTS=[]
 
@@ -57,6 +59,18 @@ def super_extents(name):
                     if r: return r
     raise RuntimeError(name+' not found in super')
 
+def attach(name):
+    """Read-only loop device for a logical partition: the stock image if there is one, else super."""
+    img=os.path.join(STOCK,name+'.img')
+    if os.path.isfile(img):
+        return run('losetup','--find','--show','--read-only',img).strip()
+    ext=super_extents(name)
+    if len(ext)>1:
+        raise RuntimeError(name+' is split into %d pieces, not supported yet'%len(ext))
+    sectors,start=ext[0]
+    return run('losetup','--find','--show','--read-only','--offset',str(start*512),
+               '--sizelimit',str(sectors*512),os.path.realpath(PL+'super')).strip()
+
 def copy(src,dst):
     os.makedirs(os.path.dirname(dst),exist_ok=True)
     shutil.copyfile(src,dst)
@@ -101,12 +115,7 @@ def video():
 def vendor():
     if os.path.exists(DEST+'/cirrus/cs35l41-dsp1-spk-prot.wmfw') and os.path.exists(DEST+'/cirrus/cs35l41-dsp1-spk-prot.bin'):
         return
-    ext=super_extents('vendor')
-    if len(ext)>1:
-        raise RuntimeError('vendor is split into %d pieces, not supported yet'%len(ext))
-    sectors,start=ext[0]
-    dev=run('losetup','--find','--show','--read-only','--offset',str(start*512),
-            '--sizelimit',str(sectors*512),os.path.realpath(PL+'super')).strip()
+    dev=attach('vendor')
     try:
         # Stock vendor is EROFS, other ROMs may use ext4
         with Ro(dev,None,'ro') as m:

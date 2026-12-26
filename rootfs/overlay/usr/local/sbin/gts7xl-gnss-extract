@@ -53,18 +53,12 @@ def needed(path):
 
 
 class Super:
-    """A logical partition of super on a read-only loop device, mounted read-only."""
+    """A logical partition (stock image or super) on a read-only loop device, mounted read-only."""
     def __init__(self, fb, name):
         self.fb, self.name = fb, name
 
     def __enter__(self):
-        ext = self.fb.super_extents(self.name)
-        if len(ext) > 1:
-            raise RuntimeError('%s is split into %d pieces, not supported yet' % (self.name, len(ext)))
-        sectors, start = ext[0]
-        self.dev = self.fb.run('losetup', '--find', '--show', '--read-only', '--offset', str(start * 512),
-                               '--sizelimit', str(sectors * 512),
-                               os.path.realpath(self.fb.PL + 'super')).strip()
+        self.dev = self.fb.attach(self.name)
         try:
             self.mount = self.fb.Ro(self.dev, None, 'ro')
             return self.mount.__enter__()

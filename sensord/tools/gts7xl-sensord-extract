@@ -51,12 +51,7 @@ def firmware(fb, out):
 
 
 def vendor(fb, dest):
-    ext = fb.super_extents('vendor')
-    if len(ext) > 1:
-        raise RuntimeError('vendor is split into %d pieces, not supported yet' % len(ext))
-    sectors, start = ext[0]
-    dev = fb.run('losetup', '--find', '--show', '--read-only', '--offset', str(start * 512),
-                 '--sizelimit', str(sectors * 512), os.path.realpath(fb.PL + 'super')).strip()
+    dev = fb.attach('vendor')
     try:
         with fb.Ro(dev, None, 'ro') as m:
             src = m + '/etc/sensors'
