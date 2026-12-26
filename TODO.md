@@ -189,3 +189,5 @@ Restore `boot`, `dtbo` and `cache` from `backup/partitions`, then format `userda
 > - [ ] HDMI on the second DP pin mapping
 > - [ ] Magnetometer calibration
 > - [ ] S Pen rotation actions and pairing flow
+
+- [ ] Audio: 64-bit path like the Tab S4 port (user request 2026-12-27); check what the S4 did (sample format / PCM chain) and whether TDM + CS35L41 can carry it

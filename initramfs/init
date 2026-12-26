@@ -46,7 +46,11 @@ FS=
 if [ "$(head -c 4 $D 2>/dev/null)" = LUKS ] && [ -x /s1/s1ui ]; then
 	for d in proc sys dev; do mkdir -p /s1/$d; mount --bind /$d /s1/$d; done
 	mkdir -p /s1/tmp
-	if [ "$S1" = 1 ]; then chroot /s1 /s1ui --unlock $D skip; else until chroot /s1 /s1ui --unlock $D; do sleep 1; done; fi
+	# Opt-in auto unlock: a keyslot with this public passphrase opens without the
+	# password screen (no protection then). Add: cryptsetup luksAddKey /dev/sda36,
+	# enter "gts7xl-autounlock"; remove: cryptsetup luksRemoveKey with the same.
+	if [ "$S1" != 1 ] && printf %s gts7xl-autounlock | chroot /s1 cryptsetup open --allow-discards --key-file - $D userdata 2>/dev/null; then :
+	elif [ "$S1" = 1 ]; then chroot /s1 /s1ui --unlock $D skip; else until chroot /s1 /s1ui --unlock $D; do sleep 1; done; fi
 	for d in dev sys proc; do umount /s1/$d; done
 	[ -b /dev/mapper/userdata ] && D=/dev/mapper/userdata || FS=locked
 fi
